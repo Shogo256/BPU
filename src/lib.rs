@@ -193,12 +193,42 @@ impl<S: Bss> Engine<S> {
         self.m = self.m.merge(c);
         self.q = S::advance(self.q, item, &StepToken(()));
         self.filled += 1;
+        self.close_epoch_if_full();
+        v
+    }
+
+    /// Items `items`, a segment at a time, through `lanes`: the same result
+    /// as `step` on each item in turn (the tests hold it to that), with the
+    /// per-item functions computed by the lanes. A segment never crosses an
+    /// epoch boundary, so every item of it reads the same view, and never
+    /// exceeds `lanes.max_rows()`. Pushes one verdict per item.
+    pub fn run<L: Lanes<S>>(&mut self, lanes: &mut L, items: &[S::Item], verdicts: &mut Vec<Verdict>) {
+        let rows = lanes.max_rows();
+        assert!(rows > 0, "lanes must take at least one row");
+        let t = StepToken(());
+        let mut rest = items;
+        while !rest.is_empty() {
+            let k = (self.epoch - self.filled).min(rows).min(rest.len());
+            let (seg, tail) = rest.split_at(k);
+            let before = verdicts.len();
+            let part = lanes.segment(&self.view, seg, verdicts);
+            assert_eq!(verdicts.len(), before + k, "lanes must give one verdict per item");
+            self.m = self.m.merge(part);
+            for x in seg {
+                self.q = S::advance(self.q, x, &t);
+            }
+            self.filled += k;
+            self.close_epoch_if_full();
+            rest = tail;
+        }
+    }
+
+    fn close_epoch_if_full(&mut self) {
         if self.filled == self.epoch {
             self.view = S::view(&self.m, &self.q);
             debug_assert!(self.view == S::view(&self.m, &self.q), "view is not a pure function of (M, Q)");
             self.filled = 0;
         }
-        v
     }
 
     pub fn m(&self) -> &S::M {
@@ -215,6 +245,46 @@ impl<S: Bss> Engine<S> {
 
     pub fn epoch(&self) -> usize {
         self.epoch
+    }
+}
+
+/// Where the per-item functions run: one segment at a time, a segment being
+/// up to `max_rows()` items of one epoch that all read the same view.
+///
+/// `RustLanes` is the reference. Another implementation (a ρ kernel, later
+/// a circuit) must give the same M and verdicts, bit for bit: the M side is
+/// written twice, and the differential tests hold the copies together.
+pub trait Lanes<S: Bss> {
+    /// The most items one call takes. A performance and exactness limit of
+    /// the implementation, never part of the semantics.
+    fn max_rows(&self) -> usize;
+
+    /// The merged contributions of `items`, all read from `view`; pushes
+    /// each item's verdict onto `verdicts`, in order.
+    fn segment(&mut self, view: &S::View, items: &[S::Item], verdicts: &mut Vec<Verdict>) -> S::M;
+}
+
+/// The per-item functions run in Rust, as written in the program.
+#[derive(Clone, Copy, Debug)]
+pub struct RustLanes {
+    /// The most items per segment; `usize::MAX` for no limit.
+    pub max_rows: usize,
+}
+
+impl Default for RustLanes {
+    fn default() -> Self {
+        RustLanes { max_rows: usize::MAX }
+    }
+}
+
+impl<S: Bss> Lanes<S> for RustLanes {
+    fn max_rows(&self) -> usize {
+        self.max_rows
+    }
+
+    fn segment(&mut self, view: &S::View, items: &[S::Item], verdicts: &mut Vec<Verdict>) -> S::M {
+        verdicts.extend(items.iter().map(|x| S::decide(view, x)));
+        lane_m::<S>(view, items)
     }
 }
 

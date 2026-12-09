@@ -3,7 +3,8 @@
 
 use bpu::driver::{self, TextItem};
 use bpu::workloads::zscreen::{self, Sample, ZScreen};
-use bpu::{chain_q, init_view, lane_m, resident, Bss, Engine, Monoid, StepToken, Verdict};
+use bpu::workloads::zscreen_rho::{RHO_MAX_ROWS, RHO_MAX_TERM};
+use bpu::{chain_q, init_view, lane_m, resident, Bss, Engine, Monoid, RustLanes, StepToken, Verdict};
 
 /// xorshift64*: deterministic, no dependency.
 struct Rng(u64);
@@ -41,8 +42,8 @@ fn zscreen_resident_is_fixed() {
     use core::mem::size_of;
     assert_eq!(size_of::<zscreen::M>(), 320);
     assert_eq!(size_of::<zscreen::Q>(), 24);
-    assert_eq!(size_of::<zscreen::View>(), 64);
-    assert_eq!(resident::<ZScreen>(), 408);
+    assert_eq!(size_of::<zscreen::View>(), 32);
+    assert_eq!(resident::<ZScreen>(), 376);
 }
 
 /// Runs `items` with epoch `e`, simulating lanes: each epoch's items are
@@ -122,7 +123,7 @@ fn output_is_independent_of_bulk_size() {
         for bulk in [1, 2, 3, 7, 64, 1000, 1024, 4096, 19_999, 20_000, 1 << 20] {
             let mut eng = Engine::<ZScreen>::with_epoch(e);
             let mut out = Vec::new();
-            let c = driver::run(&mut eng, &text[..], &mut out, bulk).unwrap();
+            let c = driver::run(&mut eng, &mut RustLanes::default(), &text[..], &mut out, bulk).unwrap();
             assert_eq!(c.items, items.len() as u64);
             assert_eq!(c.bulks, (items.len() as u64).div_ceil(bulk as u64));
             let got = (out, c.passed, *eng.m());
@@ -235,38 +236,156 @@ fn first_epoch_reads_init() {
 #[test]
 fn bad_input_names_its_line() {
     let mut eng = Engine::<ZScreen>::new();
-    let e = driver::run(&mut eng, &b"1\n2\n\nx\n"[..], &mut Vec::new(), 2).unwrap_err();
+    let e = driver::run(&mut eng, &mut RustLanes::default(), &b"1\n2\n\nx\n"[..], &mut Vec::new(), 2).unwrap_err();
     assert!(e.starts_with("line 4:"), "{e}");
     for bad in ["inf", "NaN", "40000", "-32768"] {
-        let e = driver::run(&mut Engine::<ZScreen>::new(), bad.as_bytes(), &mut Vec::new(), 2).unwrap_err();
+        let e = driver::run(&mut Engine::<ZScreen>::new(), &mut RustLanes::default(), bad.as_bytes(), &mut Vec::new(), 2)
+            .unwrap_err();
         assert!(e.contains("not finite") || e.contains("out of range"), "{bad}: {e}");
     }
 }
 
-/// The exact decision's overflow bound (zscreen::EXACT_MAX_N), at its
-/// extremes: every worst case at the bound stays exact, and the binding one
-/// overflows just past it.
+/// The decision as first written: (n·fx − S)² > K²·(n·SS − S²), in i128.
+fn reference_pass(n: u64, s: i128, ss: i128, fx: i64) -> bool {
+    let n = n as i128;
+    let a = n * fx as i128 - s;
+    a * a > zscreen::K2 * (n * ss - s * s)
+}
+
+/// `exact_bounds` turns the product test into two comparisons without
+/// changing a single verdict: on states reached by real streams, on tiny
+/// and degenerate states, and on every fx around and at the bounds.
 #[test]
-fn exact_decision_holds_up_to_its_bound() {
-    use zscreen::{exact_pass, View, EXACT_MAX_N};
-    let top: i64 = 1 << 31; // the largest |fx| rounding can give
-    let at = |n: u64, s: i128, ss: i128| View { n, s, ss, mean: 0.0, inv_var: 0.0 };
+fn bounds_agree_with_the_product_test() {
+    use zscreen::exact_bounds;
+    let mut r = Rng(0xb0b);
+    let mut states: Vec<(u64, i128, i128)> = vec![(1, 5, 25), (2, 0, 2), (3, 3, 3), (2, 1, 1)];
+    for case in 0..300 {
+        let items = stream(case + 100, 1 + r.below(200) as usize);
+        let (mut n, mut s, mut ss) = (0u64, 0i128, 0i128);
+        for x in &items {
+            n += 1;
+            s += x.fx as i128;
+            ss += (x.fx as i128).pow(2);
+        }
+        states.push((n, s, ss));
+        // all items equal: no spread
+        let f = items[0].fx as i128;
+        states.push((n, n as i128 * f, n as i128 * f * f));
+    }
+    for (n, s, ss) in states {
+        let (lo, hi) = exact_bounds(n, s, ss).unwrap();
+        let mean = s / n as i128;
+        let mut probes: Vec<i64> = vec![lo - 1, lo, lo + 1, hi - 1, hi, hi + 1, mean as i64];
+        probes.extend((0..20).map(|_| (r.next() as i64) >> 33));
+        for fx in probes {
+            assert_eq!(fx > hi || fx < lo, reference_pass(n, s, ss, fx), "n {n} s {s} ss {ss} fx {fx}: lo {lo} hi {hi}");
+        }
+    }
+}
+
+/// The exact bounds' overflow bound (zscreen::EXACT_MAX_N), at its
+/// extremes: the worst cases at the bound stay exact, the binding one
+/// overflows past it, and ⌊2^30.5⌋ is the cut.
+#[test]
+fn exact_bounds_hold_up_to_their_limit() {
+    use zscreen::{exact_bounds, EXACT_MAX_N};
+    let top = 1i128 << 31; // the largest |fx| rounding can give
     let n = EXACT_MAX_N as i128;
     let half = n / 2;
     // largest spread: half the items at +2^31, half at −2^31
-    let spread_max = at(EXACT_MAX_N, (n - 2 * half) * top as i128, n * (top as i128).pow(2));
-    // largest |n·x − S|: all items at −2^31, x at +2^31
-    let lhs_max = at(EXACT_MAX_N, -n * top as i128, n * (top as i128).pow(2));
-    for m in [spread_max, lhs_max] {
-        for fx in [top, -top, 0] {
-            assert!(exact_pass(&m, fx).is_some(), "overflow at the bound: n = {}, fx = {fx}", m.n);
-        }
-    }
-    // the binding term overflows past the bound for a large enough n
-    let n2 = 2 * n; // well past
-    let past = at(2 * EXACT_MAX_N, 0, n2 * (top as i128).pow(2));
-    assert!(exact_pass(&past, 0).is_none());
-    // and sqrt(2^61) is the cut
+    assert!(exact_bounds(EXACT_MAX_N, (n - 2 * half) * top, n * top * top).is_some());
+    // largest |S|: every item at −2^31 or every item at +2^31
+    assert!(exact_bounds(EXACT_MAX_N, -n * top, n * top * top).is_some());
+    assert!(exact_bounds(EXACT_MAX_N, n * top, n * top * top).is_some());
+    // the binding term overflows past the bound
+    let n2 = 2 * n;
+    assert!(exact_bounds(2 * EXACT_MAX_N, 0, n2 * top * top).is_none());
     assert!((EXACT_MAX_N as u128).pow(2) <= 1u128 << 61);
     assert!((EXACT_MAX_N as u128 + 1).pow(2) > 1u128 << 61);
+}
+
+/// `Engine::run` (segments through lanes) is `Engine::step` (one item at a
+/// time), whatever the segment limit and the epoch, and however the items
+/// arrive in calls.
+#[test]
+fn segments_are_steps() {
+    let mut r = Rng(0x5e9);
+    for case in 0..100u64 {
+        let items = stream(case + 900, 1 + r.below(6000) as usize);
+        let e = 1 + r.below(3000) as usize;
+        let rows = 1 + r.below(5000) as usize;
+
+        let mut one = Engine::<ZScreen>::with_epoch(e);
+        let want: Vec<Verdict> = items.iter().map(|x| one.step(x)).collect();
+
+        let mut eng = Engine::<ZScreen>::with_epoch(e);
+        let mut lanes = RustLanes { max_rows: rows };
+        let mut got = Vec::new();
+        let mut rest = &items[..];
+        while !rest.is_empty() {
+            let k = 1 + r.below(rest.len() as u64) as usize;
+            eng.run(&mut lanes, &rest[..k], &mut got);
+            rest = &rest[k..];
+        }
+        assert_eq!(got, want, "case {case}: E {e}, rows {rows}");
+        assert_eq!(eng.m(), one.m(), "case {case}");
+        assert_eq!(eng.q(), one.q(), "case {case}");
+        assert_eq!(eng.view(), one.view(), "case {case}");
+    }
+}
+
+/// The ρ kernel's exactness limit (zscreen_rho::RHO_MAX_ROWS): the largest
+/// term is (2^16 − 1)², and the limit is the most rows whose sum of such
+/// terms stays within 2^53. At the limit an f64 accumulation of the worst
+/// term is exact; one more row breaks the condition.
+#[test]
+fn rho_row_limit_holds_exactly_to_its_bound() {
+    // the largest term over the limb range
+    let mut worst = 0u64;
+    for fx in [-(1i64 << 31), (1i64 << 31), -1, 0, 65_535, -65_536, (1i64 << 31) - 1, -(1i64 << 31) + 65_535] {
+        let hi = fx.div_euclid(65_536);
+        let lo = fx.rem_euclid(65_536);
+        for t in [hi * hi, (hi * lo).abs(), lo * lo, hi.abs(), lo] {
+            worst = worst.max(t as u64);
+        }
+    }
+    assert_eq!(worst, RHO_MAX_TERM);
+
+    let rows = RHO_MAX_ROWS as u128;
+    let limit = 1u128 << 53;
+    assert!(rows * RHO_MAX_TERM as u128 <= limit);
+    assert!((rows + 1) * RHO_MAX_TERM as u128 > limit);
+
+    let mut acc = 0.0f64;
+    for _ in 0..RHO_MAX_ROWS {
+        acc += RHO_MAX_TERM as f64;
+    }
+    assert_eq!(acc as u128, rows * RHO_MAX_TERM as u128, "f64 sum at the limit is not exact");
+}
+
+/// The monoid's unit, where lanes use it: a segment padded with units (an
+/// empty M merged in anywhere) gives the M of the segment alone.
+#[test]
+fn padding_with_the_unit_changes_nothing() {
+    let mut r = Rng(0xbad);
+    let view = {
+        let mut eng = Engine::<ZScreen>::with_epoch(500);
+        for x in stream(5, 1000) {
+            eng.step(&x);
+        }
+        *eng.view()
+    };
+    for case in 0..100u64 {
+        let items = stream(case + 300, 1 + r.below(300) as usize);
+        let alone = lane_m::<ZScreen>(&view, &items);
+        let mut padded = zscreen::M::empty();
+        for x in &items {
+            for _ in 0..r.below(3) {
+                padded = padded.merge(zscreen::M::empty());
+            }
+            padded = padded.merge(lane_m::<ZScreen>(&view, std::slice::from_ref(x)));
+        }
+        assert_eq!(padded, alone, "case {case}");
+    }
 }

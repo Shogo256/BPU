@@ -4,7 +4,7 @@
 use bpu::banner::{one_line, Style, Theme};
 use bpu::driver::{self, peak_rss, TextItem};
 use bpu::workloads::zscreen::ZScreen;
-use bpu::{resident, Bss, Engine};
+use bpu::{resident, Bss, Engine, Lanes, RustLanes};
 use std::io::{self, BufRead, BufReader, IsTerminal, Write};
 use std::process::ExitCode;
 
@@ -12,12 +12,14 @@ use std::process::ExitCode;
 const DEFAULT_BULK: usize = 4096;
 
 const USAGE: &str = "\
-usage: bpu run <workload> [FILE] [--epoch E] [--bulk N] [--quiet] [--theme mono|green|amber]
+usage: bpu run <workload> [FILE] [--epoch E] [--bulk N] [--lanes rust|rho] [--quiet] [--theme mono|green|amber]
        bpu list
 
 Reads one item per line from FILE (or stdin) and writes the items that pass
 to stdout. --epoch sets the epoch length E, which can change the result;
---bulk only changes performance. The banner goes to stderr, and only when stdout is a terminal;
+--bulk only changes performance. --lanes picks where contribute, record and
+decide run: in Rust, or as the ρ kernel (the default when built with the
+`rho` feature); both give the same bits. The banner goes to stderr, and only when stdout is a terminal;
 otherwise, or with --quiet, a one-line summary goes to stderr.";
 
 struct Opts {
@@ -25,6 +27,7 @@ struct Opts {
     file: Option<String>,
     bulk: usize,
     epoch: Option<usize>,
+    lanes: Option<String>,
     quiet: bool,
     theme: Theme,
 }
@@ -32,7 +35,7 @@ struct Opts {
 fn parse(args: &[String]) -> Result<Opts, String> {
     let mut it = args.iter();
     let workload = it.next().ok_or("missing workload")?.clone();
-    let mut o = Opts { workload, file: None, bulk: DEFAULT_BULK, epoch: None, quiet: false, theme: Theme::Mono };
+    let mut o = Opts { workload, file: None, bulk: DEFAULT_BULK, epoch: None, lanes: None, quiet: false, theme: Theme::Mono };
     while let Some(a) = it.next() {
         match a.as_str() {
             "--bulk" => {
@@ -43,6 +46,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
                 let v = it.next().ok_or("--epoch needs a value")?;
                 o.epoch = Some(v.parse().ok().filter(|&n| n > 0).ok_or("--epoch must be a positive integer")?);
             }
+            "--lanes" => o.lanes = Some(it.next().ok_or("--lanes needs a value")?.clone()),
             "--quiet" | "-q" => o.quiet = true,
             "--theme" => {
                 let v = it.next().ok_or("--theme needs a value")?;
@@ -59,7 +63,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
     Ok(o)
 }
 
-fn run_workload<S: Bss>(o: &Opts) -> Result<(), String>
+fn run_workload<S: Bss, L: Lanes<S>>(o: &Opts, lanes: &mut L) -> Result<(), String>
 where
     S::Item: TextItem,
 {
@@ -76,7 +80,7 @@ where
     }
     let mut engine = Engine::<S>::with_epoch(epoch);
     let mut out = io::BufWriter::new(io::stdout().lock());
-    let counts = driver::run(&mut engine, input, &mut out, o.bulk)?;
+    let counts = driver::run(&mut engine, lanes, input, &mut out, o.bulk)?;
     let peak = peak_rss();
     if banner {
         eprint!("{}", style.end(counts.items, counts.passed, peak));
@@ -84,6 +88,18 @@ where
         eprintln!("{}", one_line(r, epoch, o.bulk, counts.items, counts.passed, peak));
     }
     Ok(())
+}
+
+fn run_zscreen(o: &Opts) -> Result<(), String> {
+    let default = if cfg!(feature = "rho") { "rho" } else { "rust" };
+    match o.lanes.as_deref().unwrap_or(default) {
+        "rust" => run_workload::<ZScreen, _>(o, &mut RustLanes::default()),
+        #[cfg(feature = "rho")]
+        "rho" => run_workload::<ZScreen, _>(o, &mut bpu::workloads::zscreen_rho::ZScreenRho::new()?),
+        #[cfg(not(feature = "rho"))]
+        "rho" => Err("this bpu was built without the `rho` feature".into()),
+        l => Err(format!("unknown lanes: {l} (rust or rho)")),
+    }
 }
 
 fn main() -> ExitCode {
@@ -98,7 +114,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         Some("run") => parse(&args[1..]).and_then(|o| match o.workload.as_str() {
-            "zscreen" => run_workload::<ZScreen>(&o),
+            "zscreen" => run_zscreen(&o),
             w => Err(format!("unknown workload: {w} (see `bpu list`)")),
         }),
         Some("-h" | "--help" | "help") => {

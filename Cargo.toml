@@ -16,3 +16,8 @@ path = "src/main.rs"
 
 # No dependencies, as with ρ: building fetches nothing but Rust's standard library.
 [dependencies]
+
+[features]
+# Run the M side of zscreen as a ρ kernel (rho/zscreen.rho), built by rhoc
+# from $RHOC or PATH and linked statically. See build.rs.
+rho = []

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Bulk driver: reads the input a bulk at a time into one buffer, steps every
-//! item through the engine, and writes the items that pass.
+//! Bulk driver: reads the input a bulk at a time into one buffer, runs it
+//! through the engine and its lanes, and writes the items that pass.
 //!
 //! INV-3 (one bulk alive at a time): the driver owns a single buffer and
 //! clears it before refilling, so the D/N term of M = D/N + R is that buffer.
 //! INV-2 / I-1: the text adapter reads one item per line and keeps no
 //! per-file metadata, so its metadata does not grow with the data.
 
-use crate::{Bss, Engine, Verdict};
+use crate::{Bss, Engine, Lanes, Verdict};
 use std::io::{self, BufRead, Write};
 
 /// How items are read from and written to text, one per line.
@@ -37,17 +37,26 @@ pub struct Counts {
     pub bulks: u64,
 }
 
-/// Run `S` over `input`, `bulk` items at a time. Blank lines are skipped;
-/// a line that does not parse stops the run with its line number.
-pub fn run<S, R, W>(engine: &mut Engine<S>, input: R, out: &mut W, bulk: usize) -> Result<Counts, String>
+/// Run `S` over `input`, `bulk` items at a time, the per-item functions in
+/// `lanes`. Blank lines are skipped; a line that does not parse stops the
+/// run with its line number.
+pub fn run<S, L, R, W>(
+    engine: &mut Engine<S>,
+    lanes: &mut L,
+    input: R,
+    out: &mut W,
+    bulk: usize,
+) -> Result<Counts, String>
 where
     S: Bss,
     S::Item: TextItem,
+    L: Lanes<S>,
     R: BufRead,
     W: Write,
 {
     assert!(bulk > 0, "bulk must be positive");
     let mut buf: Vec<S::Item> = Vec::with_capacity(bulk);
+    let mut verdicts: Vec<Verdict> = Vec::with_capacity(bulk);
     let mut counts = Counts::default();
     let mut lines = input.lines();
     let mut lineno = 0u64;
@@ -67,9 +76,12 @@ where
         }
         debug_assert!(buf.capacity() == bulk, "the bulk buffer must not grow");
         counts.bulks += 1;
-        for item in &buf {
+        verdicts.clear();
+        engine.run(lanes, &buf, &mut verdicts);
+        debug_assert!(verdicts.capacity() == bulk, "the verdict buffer must not grow");
+        for (item, v) in buf.iter().zip(&verdicts) {
             counts.items += 1;
-            if engine.step(item) == Verdict::Pass {
+            if *v == Verdict::Pass {
                 counts.passed += 1;
                 item.write(out).map_err(|e| e.to_string())?;
             }

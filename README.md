@@ -44,9 +44,16 @@ cargo build --release
 cargo test
 ```
 
+M 側を ρ カーネルで動かすには `rho` フィーチャを付ける。`rhoc` は `$RHOC` か PATH から取る。
+
+```bash
+RHOC=/path/to/rhoc cargo build --release --features rho
+RHOC=/path/to/rhoc cargo test --features rho
+```
+
 ## 現在の段階
 
-F-0 完了。F-1 進行中: Rust の BSS 核（`Bss` トレイト、エポック境界で View を凍結し Q のチェーンを固定する `Engine::step`、INV-1 のコンパイル時アサート）、バルク駆動、CLI、最初のワークロード `zscreen`。M 側を ρ で書く経路は未着手。
+F-0 完了。F-1 進行中: Rust の BSS 核（`Bss` トレイト、エポック境界で View を凍結し Q のチェーンを固定する `Engine::step`、INV-1 のコンパイル時アサート）、バルク駆動、CLI、最初のワークロード `zscreen`。M 側の ρ カーネル（`rho/zscreen.rho`）と、Rust の参照実装との差動テスト。
 
 ## ライセンス
 
