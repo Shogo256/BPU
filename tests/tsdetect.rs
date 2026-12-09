@@ -60,7 +60,7 @@ fn result_is_independent_of_lanes() {
         let (mut m, mut q) = (tsdetect::M::empty(), TsDetect::init_q());
         let mut view = init_view::<TsDetect>();
         let mut par = vec![Verdict::Drop; n];
-        for (k, epoch) in items.chunks(e).enumerate() {
+        for (start, epoch) in epochs(&items, e) {
             let lanes = 1 + r.below(8) as usize;
             let mut dealt: Vec<Vec<usize>> = vec![Vec::new(); lanes];
             for j in 0..epoch.len() {
@@ -70,7 +70,7 @@ fn result_is_independent_of_lanes() {
             for lane in dealt.iter().rev() {
                 let xs: Vec<Sample> = lane.iter().map(|&j| epoch[j]).collect();
                 for &j in lane {
-                    par[k * e + j] = TsDetect::decide(&view, &epoch[j]);
+                    par[start + j] = TsDetect::decide(&view, &epoch[j]);
                 }
                 parts.push(lane_m::<TsDetect>(&view, &xs));
             }
@@ -142,4 +142,20 @@ fn detects_level_shifts_at_e1() {
     // onsets per 10^6 items, an average run length near 14,000. Over these
     // 60,000 items that is about 4; allow three times as many.
     assert!(false_onsets <= 13, "{false_onsets} false-alarm onsets on noise");
+}
+
+/// `items` cut at the epoch boundaries for epoch length `e` (spec/bss.md
+/// 2.3), each with the index of its first item.
+fn epochs<T>(items: &[T], e: usize) -> Vec<(usize, &[T])> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    for len in bpu::epoch_lengths(e) {
+        if at >= items.len() {
+            break;
+        }
+        let end = (at + len).min(items.len());
+        out.push((at, &items[at..end]));
+        at = end;
+    }
+    out
 }

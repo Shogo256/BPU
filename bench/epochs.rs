@@ -12,7 +12,7 @@
 use bpu::workloads::topk::TopK;
 use bpu::workloads::tsdetect::TsDetect;
 use bpu::workloads::zscreen::{Sample, ZScreen};
-use bpu::{Bss, Engine, Verdict};
+use bpu::{chain_q, init_view, lane_m, Bss, Engine, Monoid, Verdict};
 
 struct Rng(u64);
 impl Rng {
@@ -172,6 +172,64 @@ fn main() {
     }
 
     first_epoch_breakdown();
+    ramp();
+}
+
+/// The semantics before DESIGN-7, simulated outside the engine for
+/// comparison: boundaries every E items from the start. Each item reads the
+/// view of the last boundary, as in the engine; only the positions differ.
+fn verdicts_fixed<S: Bss>(items: &[S::Item], e: usize) -> Vec<bool> {
+    let (mut m, mut q, mut view) = (S::M::empty(), S::init_q(), init_view::<S>());
+    let mut next = e; // the item count at which the next boundary falls
+    let mut out = Vec::with_capacity(items.len());
+    for (i, x) in items.iter().enumerate() {
+        out.push(S::decide(&view, x) == Verdict::Pass);
+        let one = std::slice::from_ref(x);
+        m = m.merge(lane_m::<S>(&view, one));
+        q = chain_q::<S>(q, one);
+        if i + 1 == next {
+            view = S::view(&m, &q);
+            next += e;
+        }
+    }
+    out
+}
+
+/// The engine's ramp-up boundaries (DESIGN-7) against the earlier fixed
+/// ones: total difference from E = 1, and the boundaries the ramp adds.
+fn ramp() {
+    println!();
+    println!("DESIGN-7: ramp-up boundaries (the engine: 1, 2, 4, ..., E, then every E) versus fixed E (before)");
+    let mut r = Rng(0x2c);
+    let zs: Vec<Sample> = (0..N)
+        .map(|_| {
+            let w = if r.below(50) == 0 { 20.0 } else { 1.0 };
+            Sample::new(r.noise() * w).unwrap()
+        })
+        .collect();
+    let base = verdicts::<ZScreen>(&zs, 1);
+    println!("  zscreen: verdicts differing from E=1");
+    println!("  {:>6}  {:>8}  {:>8}  {:>18}", "E", "fixed", "ramp", "boundaries added");
+    for e in ES {
+        let fixed = verdicts_fixed::<ZScreen>(&zs, e).iter().zip(&base).filter(|(a, b)| a != b).count();
+        let ramp = verdicts::<ZScreen>(&zs, e).iter().zip(&base).filter(|(a, b)| a != b).count();
+        println!("  {e:>6}  {fixed:>8}  {ramp:>8}  {:>18}", e.trailing_zeros());
+    }
+    for (name, drift) in [("i.i.d.", 0.0), ("upward drift", 1e-5)] {
+        let mut r = Rng(0x7c);
+        let tk: Vec<Sample> = (0..N).map(|i| Sample::new(r.noise() + drift * i as f64).unwrap()).collect();
+        let base = verdicts::<TopK>(&tk, 1);
+        let n1 = base.iter().filter(|&&p| p).count();
+        println!("  topk, {name}: extra candidates ({n1} at E=1); missed");
+        println!("  {:>6}  {:>8}  {:>8}  {:>8}  {:>8}", "E", "fixed", "ramp", "ramp %", "missed");
+        for e in ES {
+            let fixed = verdicts_fixed::<TopK>(&tk, e).iter().zip(&base).filter(|(a, b)| **a && !**b).count();
+            let v = verdicts::<TopK>(&tk, e);
+            let extra = v.iter().zip(&base).filter(|(a, b)| **a && !**b).count();
+            let missed = v.iter().zip(&base).filter(|(a, b)| !**a && **b).count();
+            println!("  {e:>6}  {fixed:>8}  {extra:>8}  {:>7.1}%  {missed:>8}", 100.0 * extra as f64 / n1 as f64);
+        }
+    }
 }
 
 /// How much of each difference from E = 1 lies in the first epoch, whose
@@ -179,7 +237,7 @@ fn main() {
 /// the cost of freezing proper.
 fn first_epoch_breakdown() {
     println!();
-    println!("first epoch (items 0..E, reading view(init())) versus after:");
+    println!("items 0..E (the ramp-up, epochs shorter than E) versus after:");
 
     let mut r = Rng(0x2c);
     let zs: Vec<Sample> = (0..N)
@@ -190,7 +248,7 @@ fn first_epoch_breakdown() {
         .collect();
     let base = verdicts::<ZScreen>(&zs, 1);
     println!("  zscreen: verdicts differing from E=1");
-    println!("  {:>6}  {:>8}  {:>12}  {:>8}  {:>12}", "E", "total", "first epoch", "after", "after %");
+    println!("  {:>6}  {:>8}  {:>12}  {:>8}  {:>12}", "E", "total", "ramp-up", "after", "after %");
     for e in ES {
         let v = verdicts::<ZScreen>(&zs, e);
         let (first, after) = split(&v, &base, e, |a, b| a != b);
@@ -212,7 +270,7 @@ fn first_epoch_breakdown() {
     let ts: Vec<Sample> = (0..N).map(|i| Sample::new(10.0 + r.noise() + shift[i]).unwrap()).collect();
     let base = verdicts::<TsDetect>(&ts, 1);
     println!("  tsdetect: verdicts differing from E=1 (the first anomaly starts at item 2000)");
-    println!("  {:>6}  {:>8}  {:>12}  {:>8}", "E", "total", "first epoch", "after");
+    println!("  {:>6}  {:>8}  {:>12}  {:>8}", "E", "total", "ramp-up", "after");
     for e in ES {
         let v = verdicts::<TsDetect>(&ts, e);
         let (first, after) = split(&v, &base, e, |a, b| a != b);
@@ -225,7 +283,7 @@ fn first_epoch_breakdown() {
         let base = verdicts::<TopK>(&tk, 1);
         let passed1 = base.iter().filter(|&&p| p).count();
         println!("  topk, {name}: extra candidates ({passed1} at E=1)");
-        println!("  {:>6}  {:>8}  {:>12}  {:>8}  {:>12}", "E", "total", "first epoch", "after", "after % of E=1");
+        println!("  {:>6}  {:>8}  {:>12}  {:>8}  {:>12}", "E", "total", "ramp-up", "after", "after % of E=1");
         for e in ES {
             let v = verdicts::<TopK>(&tk, e);
             let (first, after) = split(&v, &base, e, |a, b| a && !b);

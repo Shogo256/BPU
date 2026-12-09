@@ -53,11 +53,11 @@ fn run_in_lanes(items: &[Sample], e: usize, r: &mut Rng) -> (Vec<Verdict>, zscre
     let (mut m, mut q) = (zscreen::M::empty(), ZScreen::init_q());
     let mut view = init_view::<ZScreen>();
     let mut verdicts = vec![Verdict::Drop; items.len()];
-    for (k, epoch) in items.chunks(e).enumerate() {
+    for (start, epoch) in epochs(items, e) {
         let lanes = 1 + r.below(8) as usize;
         let mut dealt: Vec<Vec<(usize, Sample)>> = vec![Vec::new(); lanes];
         for (j, x) in epoch.iter().enumerate() {
-            dealt[r.below(lanes as u64) as usize].push((k * e + j, *x));
+            dealt[r.below(lanes as u64) as usize].push((start + j, *x));
         }
         // each lane in its own (arbitrary) order: the lane result may not depend on it
         let mut parts = Vec::new();
@@ -157,6 +157,20 @@ impl Monoid for Count {
 /// its own index i), and fails loudly on a mismatch.
 const PROBE_E: u64 = 10;
 
+/// The items absorbed at the last boundary at or before item i: the view
+/// item i reads was frozen there. Boundaries fall after 1, 2, 4, 8, 16
+/// items, then every 10 (spec/bss.md 2.3).
+fn last_boundary(i: u64) -> u64 {
+    let mut b = 0;
+    for len in bpu::epoch_lengths(PROBE_E as usize) {
+        if b + len as u64 > i {
+            return b;
+        }
+        b += len as u64;
+    }
+    unreachable!()
+}
+
 impl Bss for Probe {
     type Item = u64;
     type M = Count;
@@ -172,15 +186,15 @@ impl Bss for Probe {
         (m.0, *q)
     }
     fn contribute(v: &(u64, u64), i: &u64) -> Count {
-        assert_eq!(v.0, i / PROBE_E * PROBE_E, "contribute at {i} saw M off its epoch");
+        assert_eq!(v.0, last_boundary(*i), "contribute at {i} saw M off its epoch");
         Count(1)
     }
     fn record(v: &(u64, u64), i: &u64) -> Count {
-        assert_eq!(v.1, i / PROBE_E * PROBE_E, "record at {i} saw Q off its epoch");
+        assert_eq!(v.1, last_boundary(*i), "record at {i} saw Q off its epoch");
         Count(0)
     }
     fn decide(v: &(u64, u64), i: &u64) -> Verdict {
-        if v.1 == i / PROBE_E * PROBE_E && v.0 == v.1 {
+        if v.1 == last_boundary(*i) && v.0 == v.1 {
             Verdict::Pass
         } else {
             Verdict::Drop
@@ -197,9 +211,14 @@ fn every_per_item_read_is_the_epoch_view() {
     for i in 0..105u64 {
         assert_eq!(eng.step(&i), Verdict::Pass, "item {i}");
     }
-    // the live state is exact; the view stops at the last boundary
+    // the live state is exact; the view stops at the last boundary, after
+    // 1, 2, 4, 8, 16, 26, ..., 96 items
     assert_eq!((eng.m().0, *eng.q()), (105, 105));
-    assert_eq!(*eng.view(), (100, 100));
+    assert_eq!(*eng.view(), (96, 96));
+    let lens: Vec<usize> = bpu::epoch_lengths(10).take(8).collect();
+    assert_eq!(lens, [1, 1, 2, 4, 8, 10, 10, 10]);
+    let lens: Vec<usize> = bpu::epoch_lengths(1).take(4).collect();
+    assert_eq!(lens, [1, 1, 1, 1]);
 }
 
 /// The view's contract: a pure function of (M, Q). On every boundary of a
@@ -211,10 +230,19 @@ fn view_is_a_pure_function_of_m_and_q() {
     let e = 100;
     let mut a = Engine::<ZScreen>::with_epoch(e);
     let mut b = Engine::<ZScreen>::with_epoch(e);
+    let mut boundaries = std::collections::BTreeSet::new();
+    let mut at = 0;
+    for len in bpu::epoch_lengths(e) {
+        if at >= items.len() {
+            break;
+        }
+        at += len;
+        boundaries.insert(at);
+    }
     for (i, x) in items.iter().enumerate() {
         a.step(x);
         b.step(x);
-        if (i + 1) % e == 0 {
+        if boundaries.contains(&(i + 1)) {
             let again = ZScreen::view(a.m(), a.q());
             assert_eq!(*a.view(), again, "boundary after item {i}");
             assert_eq!(a.view().inv_var.to_bits(), again.inv_var.to_bits());
@@ -223,14 +251,19 @@ fn view_is_a_pure_function_of_m_and_q() {
     }
 }
 
-/// The first epoch reads init() and is defined: zscreen drops everything
-/// there (an empty M has no spread to stand out from), with no special case.
+/// The first epoch is item 0 alone, and it reads init(), defined with no
+/// special case: zscreen drops it (an empty M has no spread to stand out
+/// from). The next view is frozen right after it, whatever E.
 #[test]
 fn first_epoch_reads_init() {
     let items = stream(3, 50);
-    let mut eng = Engine::<ZScreen>::with_epoch(64);
-    assert!(items.iter().all(|x| eng.step(x) == Verdict::Drop));
-    assert_eq!(*eng.view(), init_view::<ZScreen>());
+    for e in [1, 64, 4096] {
+        let mut eng = Engine::<ZScreen>::with_epoch(e);
+        assert_eq!(*eng.view(), init_view::<ZScreen>());
+        assert_eq!(eng.step(&items[0]), Verdict::Drop);
+        assert_eq!(*eng.view(), ZScreen::view(eng.m(), eng.q()), "E {e}: no boundary after item 0");
+        assert_ne!(*eng.view(), init_view::<ZScreen>());
+    }
 }
 
 #[test]
@@ -388,4 +421,20 @@ fn padding_with_the_unit_changes_nothing() {
         }
         assert_eq!(padded, alone, "case {case}");
     }
+}
+
+/// `items` cut at the epoch boundaries for epoch length `e` (spec/bss.md
+/// 2.3), each with the index of its first item.
+fn epochs<T>(items: &[T], e: usize) -> Vec<(usize, &[T])> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    for len in bpu::epoch_lengths(e) {
+        if at >= items.len() {
+            break;
+        }
+        let end = (at + len).min(items.len());
+        out.push((at, &items[at..end]));
+        at = end;
+    }
+    out
 }

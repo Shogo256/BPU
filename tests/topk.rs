@@ -111,7 +111,7 @@ fn result_is_independent_of_lanes() {
         let mut m = topk::M::empty();
         let mut view = init_view::<TopK>();
         let mut par = vec![Verdict::Drop; n];
-        for (k, epoch) in items.chunks(e).enumerate() {
+        for (start, epoch) in epochs(&items, e) {
             let lanes = 1 + r.below(8) as usize;
             let mut dealt: Vec<Vec<usize>> = vec![Vec::new(); lanes];
             for j in 0..epoch.len() {
@@ -121,7 +121,7 @@ fn result_is_independent_of_lanes() {
             for lane in dealt.iter().rev() {
                 let xs: Vec<Sample> = lane.iter().map(|&j| epoch[j]).collect();
                 for &j in lane {
-                    par[k * e + j] = TopK::decide(&view, &epoch[j]);
+                    par[start + j] = TopK::decide(&view, &epoch[j]);
                 }
                 parts.push(lane_m::<TopK>(&view, &xs));
             }
@@ -163,4 +163,20 @@ fn a_frozen_kth_only_adds_candidates() {
             assert_eq!(eng.m(), one.m(), "case {case}, E {e}: M does not depend on E");
         }
     }
+}
+
+/// `items` cut at the epoch boundaries for epoch length `e` (spec/bss.md
+/// 2.3), each with the index of its first item.
+fn epochs<T>(items: &[T], e: usize) -> Vec<(usize, &[T])> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    for len in bpu::epoch_lengths(e) {
+        if at >= items.len() {
+            break;
+        }
+        let end = (at + len).min(items.len());
+        out.push((at, &items[at..end]));
+        at = end;
+    }
+    out
 }

@@ -205,8 +205,9 @@ impl Bss for ZScreen {
         round_up(2 * size_of::<i128>() + (3 + BINS) * 8, align_of::<i128>()) + 3 * 8 + 4 * 8;
 
     // Provisional (OPEN-7): the largest measured E whose verdicts differ from
-    // E = 1 on under 0.01% of items, zscreen's declared tolerance.
-    const EPOCH: usize = 4096;
+    // E = 1 on under 0.01% of items, zscreen's declared tolerance, with the
+    // ramp-up boundaries of DESIGN-7. 16384 is the top of the measured range.
+    const EPOCH: usize = 16384;
 
     fn init_q() -> Q {
         Q { mean: 0.0, var: 0.0, seen: 0 }

@@ -80,7 +80,7 @@ fn m_is_independent_of_lanes() {
             eng.step(x);
         }
         let mut m = aggregate::M::empty();
-        for epoch in items.chunks(e) {
+        for (_, epoch) in epochs(&items, e) {
             let lanes = 1 + r.below(8) as usize;
             let mut dealt: Vec<Vec<Keyed>> = vec![Vec::new(); lanes];
             for x in epoch {
@@ -132,4 +132,20 @@ fn finalize_reports_each_key_seen() {
     assert_eq!(&f[..3], &[3.0, 3.0, 2.0]);
     assert!((f[3] - (1.0f64 / 6.0).sqrt()).abs() < 1e-12);
     assert_eq!(&f[4..], &[1.5, 2.5]);
+}
+
+/// `items` cut at the epoch boundaries for epoch length `e` (spec/bss.md
+/// 2.3), each with the index of its first item.
+fn epochs<T>(items: &[T], e: usize) -> Vec<(usize, &[T])> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    for len in bpu::epoch_lengths(e) {
+        if at >= items.len() {
+            break;
+        }
+        let end = (at + len).min(items.len());
+        out.push((at, &items[at..end]));
+        at = end;
+    }
+    out
 }

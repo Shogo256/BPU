@@ -161,6 +161,20 @@ pub const fn resident<S: Bss>() -> usize {
     Resident::<S>::BYTES
 }
 
+/// The lengths of the epochs for epoch length `e`, in order (spec/bss.md
+/// 2.3): boundaries fall once b_0 = 1, b_{j+1} = b_j + min(b_j, e) items
+/// are absorbed, so the lengths are 1, 1, 2, 4, ... while below `e`, and
+/// `e` from then on. Endless.
+pub fn epoch_lengths(e: usize) -> impl Iterator<Item = usize> {
+    assert!(e > 0, "the epoch length must be positive");
+    let mut absorbed = 0usize;
+    std::iter::from_fn(move || {
+        let len = absorbed.clamp(1, e);
+        absorbed = absorbed.saturating_add(len);
+        Some(len)
+    })
+}
+
 /// The sequential reference: the live (M, Q), the frozen view, and the
 /// position in the current epoch.
 pub struct Engine<S: Bss> {
@@ -168,6 +182,9 @@ pub struct Engine<S: Bss> {
     q: S::Q,
     view: S::View,
     epoch: usize,
+    /// Items absorbed so far, and the length and fill of the current epoch.
+    absorbed: usize,
+    len: usize,
     filled: usize,
 }
 
@@ -188,7 +205,7 @@ impl<S: Bss> Engine<S> {
         #[allow(clippy::let_unit_value)]
         let () = Resident::<S>::CHECK;
         assert!(epoch > 0, "the epoch length must be positive");
-        Engine { m: S::M::empty(), q: S::init_q(), view: init_view::<S>(), epoch, filled: 0 }
+        Engine { m: S::M::empty(), q: S::init_q(), view: init_view::<S>(), epoch, absorbed: 0, len: 1, filled: 0 }
     }
 
     /// One item (spec/bss.md 2.3): the contribution and the verdict from the
@@ -200,6 +217,7 @@ impl<S: Bss> Engine<S> {
         self.m = self.m.merge(c);
         self.q = S::advance(self.q, item, &StepToken(()));
         self.filled += 1;
+        self.absorbed += 1;
         self.close_epoch_if_full();
         v
     }
@@ -215,7 +233,7 @@ impl<S: Bss> Engine<S> {
         let t = StepToken(());
         let mut rest = items;
         while !rest.is_empty() {
-            let k = (self.epoch - self.filled).min(rows).min(rest.len());
+            let k = (self.len - self.filled).min(rows).min(rest.len());
             let (seg, tail) = rest.split_at(k);
             let before = verdicts.len();
             let part = lanes.segment(&self.view, seg, verdicts);
@@ -225,16 +243,20 @@ impl<S: Bss> Engine<S> {
                 self.q = S::advance(self.q, x, &t);
             }
             self.filled += k;
+            self.absorbed += k;
             self.close_epoch_if_full();
             rest = tail;
         }
     }
 
+    /// At a boundary (the current epoch full): freeze the view, and start the
+    /// next epoch, min(absorbed, E) long.
     fn close_epoch_if_full(&mut self) {
-        if self.filled == self.epoch {
+        if self.filled == self.len {
             self.view = S::view(&self.m, &self.q);
             debug_assert!(self.view == S::view(&self.m, &self.q), "view is not a pure function of (M, Q)");
             self.filled = 0;
+            self.len = self.absorbed.clamp(1, self.epoch);
         }
     }
 
