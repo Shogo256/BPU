@@ -3,7 +3,7 @@
 
 use bpu::driver::{self, TextItem};
 use bpu::workloads::zscreen::{self, Sample, ZScreen};
-use bpu::{chain_q, lane_m, resident, Bss, Engine, Monoid, Snapshot, StepToken, Verdict};
+use bpu::{chain_q, init_view, lane_m, resident, Bss, Engine, Monoid, StepToken, Verdict};
 
 /// xorshift64*: deterministic, no dependency.
 struct Rng(u64);
@@ -34,19 +34,23 @@ fn stream(seed: u64, n: usize) -> Vec<Sample> {
 }
 
 /// INV-1: the concrete sizes of this instantiation (the general formula
-/// lives in `ZScreen::STATE`; the numbers are isolated here as regression
-/// values).
+/// lives in `ZScreen::RESIDENT`; the numbers are isolated here as
+/// regression values). The breakdown is what OPEN-1 records.
 #[test]
-fn zscreen_state_is_fixed() {
-    assert_eq!(ZScreen::STATE, 344);
-    assert_eq!(resident::<ZScreen>(), 2 * 344);
+fn zscreen_resident_is_fixed() {
+    use core::mem::size_of;
+    assert_eq!(size_of::<zscreen::M>(), 320);
+    assert_eq!(size_of::<zscreen::Q>(), 24);
+    assert_eq!(size_of::<zscreen::View>(), 64);
+    assert_eq!(resident::<ZScreen>(), 408);
 }
 
 /// Runs `items` with epoch `e`, simulating lanes: each epoch's items are
 /// dealt to random lanes, each lane's M and verdicts come from the snapshot
 /// alone, the parts merge in a random tree, and Q runs as one chain.
 fn run_in_lanes(items: &[Sample], e: usize, r: &mut Rng) -> (Vec<Verdict>, zscreen::M, zscreen::Q) {
-    let mut snap = Snapshot::<ZScreen>::init();
+    let (mut m, mut q) = (zscreen::M::empty(), ZScreen::init_q());
+    let mut view = init_view::<ZScreen>();
     let mut verdicts = vec![Verdict::Drop; items.len()];
     for (k, epoch) in items.chunks(e).enumerate() {
         let lanes = 1 + r.below(8) as usize;
@@ -58,19 +62,21 @@ fn run_in_lanes(items: &[Sample], e: usize, r: &mut Rng) -> (Vec<Verdict>, zscre
         let mut parts = Vec::new();
         for lane in dealt.iter_mut().rev() {
             for (i, x) in lane.iter() {
-                verdicts[*i] = ZScreen::decide(&snap, x);
+                verdicts[*i] = ZScreen::decide(&view, x);
             }
             let xs: Vec<Sample> = lane.iter().map(|(_, x)| *x).collect();
-            parts.push(lane_m::<ZScreen>(&snap, &xs));
+            parts.push(lane_m::<ZScreen>(&view, &xs));
         }
         while parts.len() > 1 {
             let i = r.below(parts.len() as u64 - 1) as usize;
             let b = parts.remove(i + 1);
             parts[i] = parts[i].merge(b);
         }
-        snap = Snapshot { m: snap.m.merge(parts[0]), q: chain_q::<ZScreen>(snap.q, epoch) };
+        m = m.merge(parts[0]);
+        q = chain_q::<ZScreen>(q, epoch);
+        view = ZScreen::view(&m, &q);
     }
-    (verdicts, snap.m, snap.q)
+    (verdicts, m, q)
 }
 
 /// Lane-count independence (spec/bpu.md 5.1), and with it INV-4: with E
@@ -97,7 +103,7 @@ fn result_is_independent_of_lanes() {
 #[test]
 fn empty_is_unit() {
     let items = stream(7, 500);
-    let m = lane_m::<ZScreen>(&Snapshot::init(), &items);
+    let m = lane_m::<ZScreen>(&init_view::<ZScreen>(), &items);
     assert_eq!(zscreen::M::empty().merge(m), m);
     assert_eq!(m.merge(zscreen::M::empty()), m);
 }
@@ -130,9 +136,9 @@ fn output_is_independent_of_bulk_size() {
     }
 }
 
-/// The epoch semantics: item i reads the snapshot of all epochs before
-/// ⌊i/E⌋, and the first epoch reads init(). A probe whose Q counts items
-/// and whose M counts contributions makes both visible.
+/// The epoch semantics: item i reads the view of all epochs before ⌊i/E⌋,
+/// and the first epoch reads view(init()). A probe whose Q counts items,
+/// whose M counts contributions, and whose view is both, makes this visible.
 struct Probe;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,21 +160,26 @@ impl Bss for Probe {
     type Item = u64;
     type M = Count;
     type Q = u64;
-    const STATE: usize = 16;
+    /// (M's count, Q) as frozen
+    type View = (u64, u64);
+    const RESIDENT: usize = 32;
     const EPOCH: usize = PROBE_E as usize;
     fn init_q() -> u64 {
         0
     }
-    fn contribute(s: &Snapshot<Self>, i: &u64) -> Count {
-        assert_eq!(s.m.0, i / PROBE_E * PROBE_E, "contribute at {i} saw M off its epoch");
+    fn view(m: &Count, q: &u64) -> (u64, u64) {
+        (m.0, *q)
+    }
+    fn contribute(v: &(u64, u64), i: &u64) -> Count {
+        assert_eq!(v.0, i / PROBE_E * PROBE_E, "contribute at {i} saw M off its epoch");
         Count(1)
     }
-    fn record(s: &Snapshot<Self>, i: &u64) -> Count {
-        assert_eq!(s.q, i / PROBE_E * PROBE_E, "record at {i} saw Q off its epoch");
+    fn record(v: &(u64, u64), i: &u64) -> Count {
+        assert_eq!(v.1, i / PROBE_E * PROBE_E, "record at {i} saw Q off its epoch");
         Count(0)
     }
-    fn decide(s: &Snapshot<Self>, i: &u64) -> Verdict {
-        if s.q == i / PROBE_E * PROBE_E && s.m.0 == s.q {
+    fn decide(v: &(u64, u64), i: &u64) -> Verdict {
+        if v.1 == i / PROBE_E * PROBE_E && v.0 == v.1 {
             Verdict::Pass
         } else {
             Verdict::Drop
@@ -180,14 +191,35 @@ impl Bss for Probe {
 }
 
 #[test]
-fn every_per_item_read_is_the_epoch_snapshot() {
+fn every_per_item_read_is_the_epoch_view() {
     let mut eng = Engine::<Probe>::new();
     for i in 0..105u64 {
         assert_eq!(eng.step(&i), Verdict::Pass, "item {i}");
     }
-    // the live state is exact; the snapshot stops at the last boundary
+    // the live state is exact; the view stops at the last boundary
     assert_eq!((eng.m().0, *eng.q()), (105, 105));
-    assert_eq!((eng.snapshot().m.0, eng.snapshot().q), (100, 100));
+    assert_eq!(*eng.view(), (100, 100));
+}
+
+/// The view's contract: a pure function of (M, Q). On every boundary of a
+/// run, recomputing it from the same (M, Q) gives the same bits, and it
+/// equals the view a fresh run reaches at that boundary.
+#[test]
+fn view_is_a_pure_function_of_m_and_q() {
+    let items = stream(11, 10_000);
+    let e = 100;
+    let mut a = Engine::<ZScreen>::with_epoch(e);
+    let mut b = Engine::<ZScreen>::with_epoch(e);
+    for (i, x) in items.iter().enumerate() {
+        a.step(x);
+        b.step(x);
+        if (i + 1) % e == 0 {
+            let again = ZScreen::view(a.m(), a.q());
+            assert_eq!(*a.view(), again, "boundary after item {i}");
+            assert_eq!(a.view().inv_var.to_bits(), again.inv_var.to_bits());
+            assert_eq!(*a.view(), *b.view());
+        }
+    }
 }
 
 /// The first epoch reads init() and is defined: zscreen drops everything
@@ -197,7 +229,7 @@ fn first_epoch_reads_init() {
     let items = stream(3, 50);
     let mut eng = Engine::<ZScreen>::with_epoch(64);
     assert!(items.iter().all(|x| eng.step(x) == Verdict::Drop));
-    assert_eq!(eng.snapshot().m, zscreen::M::empty());
+    assert_eq!(*eng.view(), init_view::<ZScreen>());
 }
 
 #[test]
@@ -209,4 +241,32 @@ fn bad_input_names_its_line() {
         let e = driver::run(&mut Engine::<ZScreen>::new(), bad.as_bytes(), &mut Vec::new(), 2).unwrap_err();
         assert!(e.contains("not finite") || e.contains("out of range"), "{bad}: {e}");
     }
+}
+
+/// The exact decision's overflow bound (zscreen::EXACT_MAX_N), at its
+/// extremes: every worst case at the bound stays exact, and the binding one
+/// overflows just past it.
+#[test]
+fn exact_decision_holds_up_to_its_bound() {
+    use zscreen::{exact_pass, View, EXACT_MAX_N};
+    let top: i64 = 1 << 31; // the largest |fx| rounding can give
+    let at = |n: u64, s: i128, ss: i128| View { n, s, ss, mean: 0.0, inv_var: 0.0 };
+    let n = EXACT_MAX_N as i128;
+    let half = n / 2;
+    // largest spread: half the items at +2^31, half at −2^31
+    let spread_max = at(EXACT_MAX_N, (n - 2 * half) * top as i128, n * (top as i128).pow(2));
+    // largest |n·x − S|: all items at −2^31, x at +2^31
+    let lhs_max = at(EXACT_MAX_N, -n * top as i128, n * (top as i128).pow(2));
+    for m in [spread_max, lhs_max] {
+        for fx in [top, -top, 0] {
+            assert!(exact_pass(&m, fx).is_some(), "overflow at the bound: n = {}, fx = {fx}", m.n);
+        }
+    }
+    // the binding term overflows past the bound for a large enough n
+    let n2 = 2 * n; // well past
+    let past = at(2 * EXACT_MAX_N, 0, n2 * (top as i128).pow(2));
+    assert!(exact_pass(&past, 0).is_none());
+    // and sqrt(2^61) is the cut
+    assert!((EXACT_MAX_N as u128).pow(2) <= 1u128 << 61);
+    assert!((EXACT_MAX_N as u128 + 1).pow(2) > 1u128 << 61);
 }
