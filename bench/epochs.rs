@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! OPEN-7: what the epoch length E does to each workload's verdicts, item
-//! by item, against E = 1 (the sequential meaning).
+//! by item, against E = 1 (the sequential meaning), and the largest E that
+//! meets each workload's declared tolerance (spec/open.md, OPEN-7).
 //!
 //!   cargo run --release --example epochs
 //!
@@ -8,6 +9,7 @@
 //! injected anomaly, whether it was caught and how late, since that is what
 //! a frozen alarm state costs.
 
+use bpu::workloads::topk::TopK;
 use bpu::workloads::tsdetect::TsDetect;
 use bpu::workloads::zscreen::{Sample, ZScreen};
 use bpu::{Bss, Engine, Verdict};
@@ -57,13 +59,20 @@ fn main() {
     let base = verdicts::<ZScreen>(&zs, 1);
     let passed1 = base.iter().filter(|&&p| p).count();
     println!("zscreen: {N} items, {passed1} pass at E=1");
+    println!("  tolerance: verdicts differ from E=1 on under 0.01% of items");
     println!("  {:>6}  {:>8}  {:>10}  {:>10}", "E", "passed", "differ", "differ %");
+    let mut best = 1;
     for e in ES {
         let v = verdicts::<ZScreen>(&zs, e);
         let differ = v.iter().zip(&base).filter(|(a, b)| a != b).count();
         let passed = v.iter().filter(|&&p| p).count();
-        println!("  {e:>6}  {passed:>8}  {differ:>10}  {:>9.3}%", 100.0 * differ as f64 / N as f64);
+        let frac = differ as f64 / N as f64;
+        if frac < 1e-4 {
+            best = e;
+        }
+        println!("  {e:>6}  {passed:>8}  {differ:>10}  {:>9.3}%", 100.0 * frac);
     }
+    println!("  largest E within tolerance: {best}");
 
     // tsdetect: noise around 10 with level shifts of 3.5σ or 7σ, either sign,
     // lasting 1, 5, 20, 100 or 400 items, one every 5,000 items on average
@@ -100,6 +109,8 @@ fn main() {
         "  {:>6}  {:>8}  {:>10}  {:>9}  {:>14}  {:>12}  {:>12}",
         "E", "passed", "differ", "differ %", "caught (of E=1)", "extra delay", "max extra"
     );
+    let mut best = 1;
+    let mut broken = false;
     for e in ES {
         let v = verdicts::<TsDetect>(&ts, e);
         let differ = v.iter().zip(&base).filter(|(a, b)| a != b).count();
@@ -114,11 +125,49 @@ fn main() {
             }
         }
         let mean = if still > 0 { sum as f64 / still as f64 } else { 0.0 };
+        // tolerance: exactly the anomalies E = 1 detects
+        let n_caught = anomalies.iter().filter(|a| onset(&v, a).is_some()).count();
+        if !broken && still == n_caught1 && n_caught == n_caught1 {
+            best = e;
+        } else {
+            broken = true;
+        }
         println!(
             "  {e:>6}  {passed:>8}  {differ:>10}  {:>8.3}%  {:>8}/{:<5}  {mean:>12.1}  {max:>12}",
             100.0 * differ as f64 / N as f64,
             still,
             n_caught1
         );
+    }
+    println!("  tolerance: detects exactly the anomalies E=1 detects");
+    println!("  largest E within tolerance: {best}");
+
+    // topk: scores i.i.d., and scores on a slow upward drift (where the
+    // K-th largest keeps rising, so a frozen one lags the most)
+    for (name, drift) in [("i.i.d.", 0.0), ("upward drift", 1e-5)] {
+        let mut r = Rng(0x7c);
+        let tk: Vec<Sample> = (0..N).map(|i| Sample::new(r.noise() + drift * i as f64).unwrap()).collect();
+        let base = verdicts::<TopK>(&tk, 1);
+        let passed1 = base.iter().filter(|&&p| p).count();
+        println!();
+        println!("topk, {name}: {N} items, K = {}, {passed1} candidates at E=1", bpu::workloads::topk::K);
+        println!("  tolerance: no candidate of E=1 missed, and extra candidates under 10% of E=1's");
+        println!("  {:>6}  {:>10}  {:>8}  {:>10}  {:>8}", "E", "candidates", "missed", "extra", "extra %");
+        let mut best = 1;
+        let mut broken = false;
+        for e in ES {
+            let v = verdicts::<TopK>(&tk, e);
+            let passed = v.iter().filter(|&&p| p).count();
+            let missed = v.iter().zip(&base).filter(|(a, b)| !**a && **b).count();
+            let extra = v.iter().zip(&base).filter(|(a, b)| **a && !**b).count();
+            let frac = extra as f64 / passed1 as f64;
+            if !broken && missed == 0 && frac < 0.10 {
+                best = e;
+            } else {
+                broken = true;
+            }
+            println!("  {e:>6}  {passed:>10}  {missed:>8}  {extra:>10}  {:>7.1}%", 100.0 * frac);
+        }
+        println!("  largest E within tolerance: {best}");
     }
 }

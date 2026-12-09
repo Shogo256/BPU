@@ -204,8 +204,9 @@ impl Bss for ZScreen {
     const RESIDENT: usize =
         round_up(2 * size_of::<i128>() + (3 + BINS) * 8, align_of::<i128>()) + 3 * 8 + 4 * 8;
 
-    // Provisional (OPEN-7).
-    const EPOCH: usize = 1024;
+    // Provisional (OPEN-7): the largest measured E whose verdicts differ from
+    // E = 1 on under 0.01% of items, zscreen's declared tolerance.
+    const EPOCH: usize = 4096;
 
     fn init_q() -> Q {
         Q { mean: 0.0, var: 0.0, seen: 0 }

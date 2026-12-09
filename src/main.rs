@@ -3,6 +3,7 @@
 
 use bpu::banner::{one_line, Style, Theme};
 use bpu::driver::{self, peak_rss, TextItem};
+use bpu::workloads::topk::TopK;
 use bpu::workloads::tsdetect::TsDetect;
 use bpu::workloads::zscreen::ZScreen;
 use bpu::{resident, Bss, Engine, Lanes, RustLanes};
@@ -117,6 +118,12 @@ fn main() -> ExitCode {
                 resident::<TsDetect>(),
                 TsDetect::EPOCH
             );
+            println!(
+                "topk     candidates for the top {} scores, one comparison each (carry {} B, epoch {})",
+                bpu::workloads::topk::K,
+                resident::<TopK>(),
+                TopK::EPOCH
+            );
             Ok(())
         }
         Some("run") => parse(&args[1..]).and_then(|o| match o.workload.as_str() {
@@ -124,6 +131,10 @@ fn main() -> ExitCode {
             "tsdetect" => match o.lanes.as_deref().unwrap_or("rust") {
                 "rust" => run_workload::<TsDetect, _>(&o, &mut RustLanes::default()),
                 l => Err(format!("tsdetect has no {l} lanes yet (rust only)")),
+            },
+            "topk" => match o.lanes.as_deref().unwrap_or("rust") {
+                "rust" => run_workload::<TopK, _>(&o, &mut RustLanes::default()),
+                l => Err(format!("topk has no {l} lanes yet (rust only)")),
             },
             w => Err(format!("unknown workload: {w} (see `bpu list`)")),
         }),

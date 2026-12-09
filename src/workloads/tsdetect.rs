@@ -120,10 +120,11 @@ impl Bss for TsDetect {
         + round_up(5 * 8 + size_of::<bool>(), 8)
         + size_of::<bool>();
 
-    // OPEN-7's criterion (verdicts equal to E = 1 on every item) allows only
-    // E = 1 here: the verdict reads the alarm state, and a frozen one is late
-    // by up to E - 1 items (spec/open.md, OPEN-7 log; DESIGN-6).
-    const EPOCH: usize = 1;
+    // Provisional (OPEN-7): the largest measured E that detects exactly the
+    // anomalies E = 1 detects, tsdetect's declared tolerance. The verdict
+    // reads the alarm state, and a frozen one is late by up to E - 1 items
+    // (spec/open.md, OPEN-7 log; DESIGN-6).
+    const EPOCH: usize = 4;
 
     fn init_q() -> Q {
         Q { mean: 0.0, var: 0.0, up: 0.0, down: 0.0, seen: 0, alarm: false }
