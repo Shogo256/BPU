@@ -170,4 +170,82 @@ fn main() {
         }
         println!("  largest E within tolerance: {best}");
     }
+
+    first_epoch_breakdown();
+}
+
+/// How much of each difference from E = 1 lies in the first epoch, whose
+/// items read view(init()), and how much after it: initialisation versus
+/// the cost of freezing proper.
+fn first_epoch_breakdown() {
+    println!();
+    println!("first epoch (items 0..E, reading view(init())) versus after:");
+
+    let mut r = Rng(0x2c);
+    let zs: Vec<Sample> = (0..N)
+        .map(|_| {
+            let w = if r.below(50) == 0 { 20.0 } else { 1.0 };
+            Sample::new(r.noise() * w).unwrap()
+        })
+        .collect();
+    let base = verdicts::<ZScreen>(&zs, 1);
+    println!("  zscreen: verdicts differing from E=1");
+    println!("  {:>6}  {:>8}  {:>12}  {:>8}  {:>12}", "E", "total", "first epoch", "after", "after %");
+    for e in ES {
+        let v = verdicts::<ZScreen>(&zs, e);
+        let (first, after) = split(&v, &base, e, |a, b| a != b);
+        println!("  {e:>6}  {:>8}  {first:>12}  {after:>8}  {:>11.4}%", first + after, 100.0 * after as f64 / (N - e.min(N)) as f64);
+    }
+
+    // tsdetect, with the same data as above (regenerated from the same seed)
+    let mut r = Rng(0x75);
+    let mut shift = vec![0.0; N];
+    let mut i = 2_000;
+    while i < N - 1_000 {
+        let len = [1, 5, 20, 100, 400][r.below(5) as usize];
+        let mag = [3.5, 7.0][r.below(2) as usize] * 0.577 * if r.below(2) == 0 { 1.0 } else { -1.0 };
+        for s in &mut shift[i..i + len] {
+            *s = mag;
+        }
+        i += len + 2_000 + r.below(6_000) as usize;
+    }
+    let ts: Vec<Sample> = (0..N).map(|i| Sample::new(10.0 + r.noise() + shift[i]).unwrap()).collect();
+    let base = verdicts::<TsDetect>(&ts, 1);
+    println!("  tsdetect: verdicts differing from E=1 (the first anomaly starts at item 2000)");
+    println!("  {:>6}  {:>8}  {:>12}  {:>8}", "E", "total", "first epoch", "after");
+    for e in ES {
+        let v = verdicts::<TsDetect>(&ts, e);
+        let (first, after) = split(&v, &base, e, |a, b| a != b);
+        println!("  {e:>6}  {:>8}  {first:>12}  {after:>8}", first + after);
+    }
+
+    for (name, drift) in [("i.i.d.", 0.0), ("upward drift", 1e-5)] {
+        let mut r = Rng(0x7c);
+        let tk: Vec<Sample> = (0..N).map(|i| Sample::new(r.noise() + drift * i as f64).unwrap()).collect();
+        let base = verdicts::<TopK>(&tk, 1);
+        let passed1 = base.iter().filter(|&&p| p).count();
+        println!("  topk, {name}: extra candidates ({passed1} at E=1)");
+        println!("  {:>6}  {:>8}  {:>12}  {:>8}  {:>12}", "E", "total", "first epoch", "after", "after % of E=1");
+        for e in ES {
+            let v = verdicts::<TopK>(&tk, e);
+            let (first, after) = split(&v, &base, e, |a, b| a && !b);
+            println!("  {e:>6}  {:>8}  {first:>12}  {after:>8}  {:>13.1}%", first + after, 100.0 * after as f64 / passed1 as f64);
+        }
+    }
+}
+
+/// (count in items 0..e, count in items e..) of positions where `pick` holds.
+fn split(v: &[bool], base: &[bool], e: usize, pick: impl Fn(bool, bool) -> bool) -> (usize, usize) {
+    let mut first = 0;
+    let mut after = 0;
+    for (i, (&a, &b)) in v.iter().zip(base).enumerate() {
+        if pick(a, b) {
+            if i < e {
+                first += 1;
+            } else {
+                after += 1;
+            }
+        }
+    }
+    (first, after)
 }
