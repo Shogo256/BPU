@@ -98,6 +98,13 @@ pub trait Bss {
     /// `advance : Q -> Item -> Q` — the sequential core; the only function
     /// that sees the live Q. Touches no M.
     fn advance(q: Self::Q, item: &Self::Item, _: &StepToken) -> Self::Q;
+
+    /// `finalize(s)` of spec/bss.md 2.1: what the run reports once the
+    /// stream ends, written after the items that passed. Reads the live
+    /// (M, Q). Nothing by default.
+    fn finalize(_m: &Self::M, _q: &Self::Q, _out: &mut dyn std::io::Write) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// The view the first epoch reads: `view(init())`.

@@ -3,6 +3,7 @@
 
 use bpu::banner::{one_line, Style, Theme};
 use bpu::driver::{self, peak_rss, TextItem};
+use bpu::workloads::aggregate::Aggregate;
 use bpu::workloads::topk::TopK;
 use bpu::workloads::tsdetect::TsDetect;
 use bpu::workloads::zscreen::ZScreen;
@@ -83,6 +84,8 @@ where
     let mut engine = Engine::<S>::with_epoch(epoch);
     let mut out = io::BufWriter::new(io::stdout().lock());
     let counts = driver::run(&mut engine, lanes, input, &mut out, o.bulk)?;
+    S::finalize(engine.m(), engine.q(), &mut out).map_err(|e| e.to_string())?;
+    out.flush().map_err(|e| e.to_string())?;
     let peak = peak_rss();
     if banner {
         eprint!("{}", style.end(counts.items, counts.passed, peak));
@@ -109,6 +112,11 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("list") => {
             println!(
+                "aggregate per-key count, mean, sd, min, max of `<key> <value>` lines (carry {} B, epoch {})",
+                resident::<Aggregate>(),
+                Aggregate::EPOCH
+            );
+            println!(
                 "zscreen  screening against the distribution seen so far (carry {} B, epoch {})",
                 resident::<ZScreen>(),
                 ZScreen::EPOCH
@@ -131,6 +139,10 @@ fn main() -> ExitCode {
             "tsdetect" => match o.lanes.as_deref().unwrap_or("rust") {
                 "rust" => run_workload::<TsDetect, _>(&o, &mut RustLanes::default()),
                 l => Err(format!("tsdetect has no {l} lanes yet (rust only)")),
+            },
+            "aggregate" => match o.lanes.as_deref().unwrap_or("rust") {
+                "rust" => run_workload::<Aggregate, _>(&o, &mut RustLanes::default()),
+                l => Err(format!("aggregate has no {l} lanes yet (rust only)")),
             },
             "topk" => match o.lanes.as_deref().unwrap_or("rust") {
                 "rust" => run_workload::<TopK, _>(&o, &mut RustLanes::default()),
