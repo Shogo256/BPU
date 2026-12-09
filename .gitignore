@@ -1,0 +1,6 @@
+/target
+*.so
+*.a
+__pycache__/
+.direnv/
+result

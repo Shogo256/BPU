@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! `bpu` — run a BSS workload over a stream, one item per line.
+
+use bpu::banner::{one_line, Style, Theme};
+use bpu::driver::{self, peak_rss, TextItem};
+use bpu::workloads::zscreen::ZScreen;
+use bpu::{resident, Bss, Engine};
+use std::io::{self, BufRead, BufReader, IsTerminal, Write};
+use std::process::ExitCode;
+
+/// Provisional: OPEN-3 decides the default bulk size from measurements.
+const DEFAULT_BULK: usize = 4096;
+
+const USAGE: &str = "\
+usage: bpu run <workload> [FILE] [--bulk N] [--quiet] [--theme mono|green|amber]
+       bpu list
+
+Reads one item per line from FILE (or stdin) and writes the items that pass
+to stdout. The banner goes to stderr, and only when stdout is a terminal;
+otherwise, or with --quiet, a one-line summary goes to stderr.";
+
+struct Opts {
+    workload: String,
+    file: Option<String>,
+    bulk: usize,
+    quiet: bool,
+    theme: Theme,
+}
+
+fn parse(args: &[String]) -> Result<Opts, String> {
+    let mut it = args.iter();
+    let workload = it.next().ok_or("missing workload")?.clone();
+    let mut o = Opts { workload, file: None, bulk: DEFAULT_BULK, quiet: false, theme: Theme::Mono };
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--bulk" => {
+                let v = it.next().ok_or("--bulk needs a value")?;
+                o.bulk = v.parse().ok().filter(|&n| n > 0).ok_or("--bulk must be a positive integer")?;
+            }
+            "--quiet" | "-q" => o.quiet = true,
+            "--theme" => {
+                let v = it.next().ok_or("--theme needs a value")?;
+                o.theme = Theme::parse(v).ok_or_else(|| format!("unknown theme: {v}"))?;
+            }
+            s if s.starts_with('-') && s != "-" => return Err(format!("unknown option: {s}")),
+            s => {
+                if o.file.replace(s.to_string()).is_some() {
+                    return Err("more than one input file".into());
+                }
+            }
+        }
+    }
+    Ok(o)
+}
+
+fn run_workload<S: Bss>(o: &Opts) -> Result<(), String>
+where
+    S::Item: TextItem,
+{
+    let r = resident::<S>();
+    let input: Box<dyn BufRead> = match o.file.as_deref() {
+        None | Some("-") => Box::new(io::stdin().lock()),
+        Some(p) => Box::new(BufReader::new(std::fs::File::open(p).map_err(|e| format!("{p}: {e}"))?)),
+    };
+    let banner = !o.quiet && io::stdout().is_terminal();
+    let style = Style::from_env(o.theme);
+    if banner {
+        eprint!("{}", style.start(r, o.bulk));
+    }
+    let mut engine = Engine::<S>::new();
+    let mut out = io::BufWriter::new(io::stdout().lock());
+    let counts = driver::run(&mut engine, input, &mut out, o.bulk)?;
+    let peak = peak_rss();
+    if banner {
+        eprint!("{}", style.end(counts.items, counts.passed, peak));
+    } else {
+        eprintln!("{}", one_line(r, o.bulk, counts.items, counts.passed, peak));
+    }
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let result = match args.first().map(String::as_str) {
+        Some("list") => {
+            println!("zscreen  screening by running z-score (carry {} B)", resident::<ZScreen>());
+            Ok(())
+        }
+        Some("run") => parse(&args[1..]).and_then(|o| match o.workload.as_str() {
+            "zscreen" => run_workload::<ZScreen>(&o),
+            w => Err(format!("unknown workload: {w} (see `bpu list`)")),
+        }),
+        Some("-h" | "--help" | "help") => {
+            println!("{USAGE}");
+            Ok(())
+        }
+        _ => Err(USAGE.to_string()),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            let _ = io::stdout().flush();
+            eprintln!("bpu: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}

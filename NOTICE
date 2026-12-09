@@ -1,0 +1,13 @@
+BPU (Bounded Processing Unit)
+Copyright 2026 Shogo Toda (Ackermann Computing)
+
+BPU is available under either of two licenses:
+
+  - the GNU Affero General Public License, version 3 only (see LICENSE); or
+  - a commercial license from Shogo Toda, trading as Ackermann Computing.
+
+Ackermann Computing is the name Shogo Toda does business under; the
+licensor, under either license, is Shogo Toda.
+
+The specification, the ρ subset and the software implementation are public.
+Whether and how the RTL (rtl/) is published is decided at stage F-3.
