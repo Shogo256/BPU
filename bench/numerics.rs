@@ -78,13 +78,15 @@ struct TsCfg {
     up: Fmt,
     down: Fmt,
     newton: bool,
+    /// Newton steps per item when `newton` (option (3) of OPEN-2 tries 2).
+    steps: u8,
 }
 
 /// Sets one field's format in a configuration.
 type TsSet = fn(TsCfg, Fmt) -> TsCfg;
 type ZsSet = fn(ZsCfg, Fmt) -> ZsCfg;
 
-const TS_F64: TsCfg = TsCfg { mean: Fmt::F64, var: Fmt::F64, up: Fmt::F64, down: Fmt::F64, newton: false };
+const TS_F64: TsCfg = TsCfg { mean: Fmt::F64, var: Fmt::F64, up: Fmt::F64, down: Fmt::F64, newton: false, steps: 1 };
 
 #[derive(Clone, Copy, Default)]
 struct TsQ {
@@ -140,7 +142,7 @@ fn ts_advance(q: TsQ, x: f64, c: TsCfg, range: &mut [f64; 5]) -> TsQ {
     } else {
         (c.mean.st(q.mean + alpha * d), c.var.st((1.0 - alpha) * (q.var + alpha * d * d)))
     };
-    let y = if c.newton { newton(var, q.y) } else { 0.0 };
+    let y = if c.newton { (0..c.steps).fold(q.y, |y, _| newton(var, y)) } else { 0.0 };
     for (r, v) in range.iter_mut().take(4).zip([mean, var, up, down]) {
         *r = r.max(v.abs());
     }
@@ -233,14 +235,14 @@ fn tsdetect_study() {
         }
         println!("  every field at once:");
         for f in &fmts {
-            let c = TsCfg { mean: *f, var: *f, up: *f, down: *f, newton: false };
+            let c = TsCfg { mean: *f, var: *f, up: *f, down: *f, newton: false, steps: 1 };
             let (v, _) = ts_run(&items, c);
             let differ = v.iter().zip(&base).filter(|(a, b)| a != b).count();
             println!("  {:>14}: {differ:>8} differ, {:>3}/{n1} caught", f.name(), caught(&v, &an));
         }
         println!("  Newton step for 1/σ in place of the square root:");
         for f in std::iter::once(Fmt::F64).chain(fmts.iter().copied()) {
-            let c = TsCfg { mean: f, var: f, up: f, down: f, newton: true };
+            let c = TsCfg { mean: f, var: f, up: f, down: f, newton: true, steps: 1 };
             let (v, r) = ts_run(&items, c);
             let differ = v.iter().zip(&base).filter(|(a, b)| a != b).count();
             println!(
@@ -348,7 +350,7 @@ fn zscreen_study() {
 /// with what the variance did there.
 fn newton_trace() {
     let (items, an) = ts_data(1.0);
-    let c = TsCfg { mean: Fmt::F64, var: Fmt::F64, up: Fmt::F64, down: Fmt::F64, newton: true };
+    let c = TsCfg { mean: Fmt::F64, var: Fmt::F64, up: Fmt::F64, down: Fmt::F64, newton: true, steps: steps() };
     let mut q = TsQ::default();
     let mut range = [0.0; 5];
     // per item: (relative error of the σ it used, var before, var after,
@@ -367,7 +369,7 @@ fn newton_trace() {
     }
     let in_anomaly = |i: usize| an.iter().find(|a| i >= a.at && i < a.at + a.len).map(|a| a.len);
     println!();
-    println!("tsdetect, Newton σ: where |σ_newton/σ − 1| comes from (values around 10, after warm-up)");
+    println!("tsdetect, Newton σ ({} step(s) per item): where |σ_newton/σ − 1| comes from (values around 10, after warm-up)", steps());
     for t in [1e-2, 1e-3, 1e-4, 1e-6, 1e-9] {
         let n = rows.iter().filter(|r| r.0 > t).count();
         println!("  items with error > {t:.0e}: {n}");
@@ -399,7 +401,199 @@ fn newton_trace() {
     }
 }
 
+/// With BPU_TS_FILE set: run the tsdetect mirror, square root and Newton,
+/// over that file at E = 1, and write the items each passes to
+/// `<file>.mirror-sqrt` and `<file>.mirror-newton`, in the CLI's format, to
+/// be compared with the production binaries' output.
+fn mirror_on_file(path: &str) {
+    use bpu::driver::TextItem;
+    let items: Vec<Sample> =
+        std::fs::read_to_string(path).unwrap().lines().filter(|l| !l.trim().is_empty()).map(|l| Sample::parse(l).unwrap()).collect();
+    for (name, newton) in [("sqrt", false), ("newton", true)] {
+        let c = TsCfg { newton, steps: steps(), ..TS_F64 };
+        let (alarm, _) = ts_run(&items, c);
+        // the engine's verdict at E = 1 is the alarm after the previous item
+        let mut out = Vec::new();
+        for (i, x) in items.iter().enumerate() {
+            if i > 0 && alarm[i - 1] {
+                x.write(&mut out).unwrap();
+            }
+        }
+        std::fs::write(format!("{path}.mirror-{name}"), out).unwrap();
+    }
+}
+
+/// One labeled anomaly: where, how long, how large (in σ), and whether it
+/// was built to graze the alarm threshold.
+struct Labeled {
+    at: usize,
+    len: usize,
+    size: f64,
+    grazing: bool,
+}
+
+/// Data built to put anomalies right at the alarm threshold. For a shift of
+/// s·σ lasting n items the CUSUM peaks near n·(s − K)·σ, so a grazing
+/// anomaly takes s = K + t/n with t drawn evenly from [6, 10]: its peak
+/// falls on either side of H = 8. Lengths 1 to 20 for those; the rest are
+/// ordinary shifts, s in [2, 9], 20 to 400 long. Either sign.
+fn ts_labeled(seed: u64, n: usize) -> (Vec<Sample>, Vec<Labeled>) {
+    let sigma = 0.577;
+    let mut r = Rng(seed);
+    let mut shift = vec![0.0; n];
+    let mut labels = Vec::new();
+    let mut i = 2_000;
+    while i < n - 1_000 {
+        let sign = if r.below(2) == 0 { 1.0 } else { -1.0 };
+        let (len, size, grazing) = if r.below(10) < 7 {
+            let len = [1, 2, 3, 4, 5, 8, 10, 15, 20][r.below(9) as usize];
+            let target = 6.0 + 4.0 * r.unit();
+            (len, tsdetect::K + target / len as f64, true)
+        } else {
+            ([20, 100, 400][r.below(3) as usize], 2.0 + 7.0 * r.unit(), false)
+        };
+        for s in &mut shift[i..(i + len).min(n)] {
+            *s = sign * size * sigma;
+        }
+        labels.push(Labeled { at: i, len, size, grazing });
+        i += len + 3_000 + r.below(5_000) as usize;
+    }
+    let items = (0..n).map(|i| Sample::new(10.0 + r.noise() + shift[i]).unwrap()).collect();
+    (items, labels)
+}
+
+/// The alarm after each item, and the CUSUM peak max(up, down)/σ it reached
+/// at each item (σ as the item used it).
+fn ts_trace(items: &[Sample], c: TsCfg) -> (Vec<bool>, Vec<f64>) {
+    let mut q = TsQ::default();
+    let mut range = [0.0; 5];
+    let mut alarm = Vec::with_capacity(items.len());
+    let mut peak = Vec::with_capacity(items.len());
+    for x in items {
+        let sigma = if c.newton { q.var * q.y } else { q.var.sqrt() };
+        q = ts_advance(q, x.x, c, &mut range);
+        alarm.push(q.alarm);
+        peak.push(if sigma > 0.0 { q.up.max(q.down) / sigma } else { 0.0 });
+    }
+    (alarm, peak)
+}
+
+/// Verdicts at epoch length e from the alarm after each item: tsdetect's
+/// view is the alarm, frozen at the boundaries of spec/bss.md 2.3.
+fn ts_verdicts_at(alarm: &[bool], e: usize) -> Vec<bool> {
+    let mut v = Vec::with_capacity(alarm.len());
+    let mut frozen = false;
+    let mut at = 0;
+    for len in bpu::epoch_lengths(e) {
+        if at >= alarm.len() {
+            break;
+        }
+        let end = (at + len).min(alarm.len());
+        v.extend(std::iter::repeat_n(frozen, end - at));
+        frozen = alarm[end - 1];
+        at = end;
+    }
+    v
+}
+
+/// OPEN-2, option (1): does the Newton step detect the same anomalies as
+/// the square root, on data that grazes the threshold on purpose?
+/// Newton steps per item for the threshold study (`--steps N`, default 1).
+fn steps() -> u8 {
+    let a: Vec<String> = std::env::args().collect();
+    a.iter().position(|x| x == "--steps").and_then(|i| a.get(i + 1)).and_then(|v| v.parse().ok()).unwrap_or(1)
+}
+
+fn ts_threshold_study() {
+    println!();
+    println!(
+        "tsdetect, square root against Newton ({} step(s) per item), on data built to graze the alarm threshold",
+        steps()
+    );
+    let n = 2_000_000;
+    let window = 100;
+    let mut total = [0usize; 4]; // anomalies, caught by sqrt, caught by newton, caught by one only
+    for seed in [0x1d1, 0x2e2, 0x3f3] {
+        let (items, labels) = ts_labeled(seed, n);
+        let (a_sqrt, peak) = ts_trace(&items, TS_F64);
+        let (a_newt, _) = ts_trace(&items, TsCfg { newton: true, steps: steps(), ..TS_F64 });
+        // how close each anomaly's CUSUM came to H under the square root
+        let mut bands = [0usize; 7];
+        let edges = [6.0, 7.5, 7.9, 8.1, 8.5, 10.0];
+        for l in labels.iter().filter(|l| l.grazing) {
+            let p = peak[l.at..(l.at + l.len + 5).min(n)].iter().cloned().fold(0.0, f64::max);
+            let b = edges.iter().position(|&e| p < e).unwrap_or(edges.len());
+            bands[b] += 1;
+        }
+        println!("  seed {seed:#x}: {} anomalies ({} grazing)", labels.len(), labels.iter().filter(|l| l.grazing).count());
+        println!(
+            "    grazing anomalies by CUSUM peak / σ (sqrt): <6: {}, 6-7.5: {}, 7.5-7.9: {}, 7.9-8.1: {}, 8.1-8.5: {}, 8.5-10: {}, >=10: {}",
+            bands[0], bands[1], bands[2], bands[3], bands[4], bands[5], bands[6]
+        );
+        for e in [1usize, 4] {
+            let vs = ts_verdicts_at(&a_sqrt, e);
+            let vn = ts_verdicts_at(&a_newt, e);
+            let caught = |v: &[bool], l: &Labeled| (l.at..(l.at + l.len + window).min(n)).any(|i| v[i]);
+            let (mut cs, mut cn, mut one) = (0, 0, Vec::new());
+            for l in &labels {
+                let (a, b) = (caught(&vs, l), caught(&vn, l));
+                cs += a as usize;
+                cn += b as usize;
+                if a != b {
+                    one.push(l);
+                }
+            }
+            let differ = vs.iter().zip(&vn).filter(|(a, b)| a != b).count();
+            let outside = |v: &[bool]| {
+                (1..n)
+                    .filter(|&i| v[i] && !v[i - 1] && !labels.iter().any(|l| i >= l.at && i < l.at + l.len + window))
+                    .count()
+            };
+            println!(
+                "    E={e}: caught sqrt {cs}, newton {cn}; caught by one only {}; false-alarm onsets sqrt {}, newton {}; verdicts differing {differ}",
+                one.len(),
+                outside(&vs),
+                outside(&vn)
+            );
+            for l in one.iter().take(5) {
+                let p = peak[l.at..(l.at + l.len + 5).min(n)].iter().cloned().fold(0.0, f64::max);
+                println!(
+                    "      at {}: length {}, size {:.3}σ, grazing {}, sqrt CUSUM peak {:.4}σ, caught by {}",
+                    l.at,
+                    l.len,
+                    l.size,
+                    l.grazing,
+                    p,
+                    if caught(&vs, l) { "sqrt" } else { "newton" }
+                );
+            }
+            if e == 1 {
+                total[0] += labels.len();
+                total[1] += cs;
+                total[2] += cn;
+                total[3] += one.len();
+            }
+        }
+    }
+    println!(
+        "  total at E=1: {} anomalies, caught sqrt {}, newton {}, caught by one only {}",
+        total[0], total[1], total[2], total[3]
+    );
+}
+
 fn main() {
+    if std::env::args().any(|a| a == "--trace") {
+        newton_trace();
+        return;
+    }
+    if std::env::args().any(|a| a == "--threshold") {
+        ts_threshold_study();
+        return;
+    }
+    if let Ok(path) = std::env::var("BPU_TS_FILE") {
+        mirror_on_file(&path);
+        return;
+    }
     zscreen_study();
     tsdetect_study();
     newton_trace();
