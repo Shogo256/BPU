@@ -3,6 +3,7 @@
 
 use bpu::banner::{one_line, Style, Theme};
 use bpu::driver::{self, peak_rss, TextItem};
+use bpu::workloads::tsdetect::TsDetect;
 use bpu::workloads::zscreen::ZScreen;
 use bpu::{resident, Bss, Engine, Lanes, RustLanes};
 use std::io::{self, BufRead, BufReader, IsTerminal, Write};
@@ -111,10 +112,19 @@ fn main() -> ExitCode {
                 resident::<ZScreen>(),
                 ZScreen::EPOCH
             );
+            println!(
+                "tsdetect anomalous stretches of a time series, CUSUM with hysteresis (carry {} B, epoch {})",
+                resident::<TsDetect>(),
+                TsDetect::EPOCH
+            );
             Ok(())
         }
         Some("run") => parse(&args[1..]).and_then(|o| match o.workload.as_str() {
             "zscreen" => run_zscreen(&o),
+            "tsdetect" => match o.lanes.as_deref().unwrap_or("rust") {
+                "rust" => run_workload::<TsDetect, _>(&o, &mut RustLanes::default()),
+                l => Err(format!("tsdetect has no {l} lanes yet (rust only)")),
+            },
             w => Err(format!("unknown workload: {w} (see `bpu list`)")),
         }),
         Some("-h" | "--help" | "help") => {

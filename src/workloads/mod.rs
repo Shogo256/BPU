@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Workloads written against the BSS core. The four of OPEN-1 land here in F-2.
 
+pub mod tsdetect;
 pub mod zscreen;
 pub mod zscreen_rho;
