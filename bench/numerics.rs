@@ -343,7 +343,64 @@ fn zscreen_study() {
     }
 }
 
+/// Where the Newton σ strays from the square root: the error's
+/// distribution after warm-up, and the items around its largest values,
+/// with what the variance did there.
+fn newton_trace() {
+    let (items, an) = ts_data(1.0);
+    let c = TsCfg { mean: Fmt::F64, var: Fmt::F64, up: Fmt::F64, down: Fmt::F64, newton: true };
+    let mut q = TsQ::default();
+    let mut range = [0.0; 5];
+    // per item: (relative error of the σ it used, var before, var after,
+    // d/σ, alarm after)
+    let mut rows: Vec<(f64, f64, f64, f64, bool)> = Vec::with_capacity(N);
+    for x in &items {
+        let before = q;
+        q = ts_advance(q, x.x, c, &mut range);
+        let (err, z) = if before.var > 0.0 && before.seen >= tsdetect::WARMUP {
+            let s = before.var.sqrt();
+            ((before.var * before.y / s - 1.0).abs(), (x.x - before.mean) / s)
+        } else {
+            (0.0, 0.0)
+        };
+        rows.push((err, before.var, q.var, z, q.alarm));
+    }
+    let in_anomaly = |i: usize| an.iter().find(|a| i >= a.at && i < a.at + a.len).map(|a| a.len);
+    println!();
+    println!("tsdetect, Newton σ: where |σ_newton/σ − 1| comes from (values around 10, after warm-up)");
+    for t in [1e-2, 1e-3, 1e-4, 1e-6, 1e-9] {
+        let n = rows.iter().filter(|r| r.0 > t).count();
+        println!("  items with error > {t:.0e}: {n}");
+    }
+    let mut idx: Vec<usize> = (0..N).collect();
+    idx.sort_by(|&a, &b| rows[b].0.total_cmp(&rows[a].0));
+    let mut shown: Vec<usize> = Vec::new();
+    for &i in idx.iter() {
+        if shown.iter().any(|&j| i.abs_diff(j) < 10) {
+            continue;
+        }
+        shown.push(i);
+        if shown.len() == 4 {
+            break;
+        }
+    }
+    for &i in &shown {
+        println!("  around item {i} (largest errors, one per neighbourhood):");
+        println!("  {:>8}  {:>9}  {:>11}  {:>11}  {:>9}  {:>6}  {:>10}", "item", "d/σ", "var before", "var after", "var jump", "alarm", "error");
+        let lo = i.saturating_sub(3);
+        for (j, &(err, vb, va, z, alarm)) in rows.iter().enumerate().skip(lo).take((i + 4).min(N) - lo) {
+            let jump = if vb > 0.0 { va / vb - 1.0 } else { 0.0 };
+            let tag = match in_anomaly(j) {
+                Some(len) => format!("  in a shift of length {len}"),
+                None => String::new(),
+            };
+            println!("  {j:>8}  {z:>9.3}  {vb:>11.5}  {va:>11.5}  {:>8.2}%  {:>6}  {err:>10.2e}{tag}", 100.0 * jump, alarm);
+        }
+    }
+}
+
 fn main() {
     zscreen_study();
     tsdetect_study();
+    newton_trace();
 }

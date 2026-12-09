@@ -25,8 +25,12 @@
 //! CUSUM, so the whole has no small composable form. Q is 48 bytes.
 //!
 //! Tier C: `advance` takes one square root per item (σ from the EWMA
-//! variance), within INV-6's one. `view` cannot take it, because `advance`
-//! reads no view, and must not, by INV-5's signature.
+//! variance). `view` cannot take it, because `advance` reads no view, and
+//! must not, by INV-5's signature. Since OPEN-2's decision the per-item path
+//! of a circuit has no square root (spec/bpu.md 3.2, INV-6); a Newton step
+//! for 1/σ changes no verdict and its error is explained (spec/open.md,
+//! OPEN-2). This reference keeps the square root until the switch is
+//! decided, which must happen before F-3 holds a circuit to it bit for bit.
 
 use crate::workloads::zscreen::Sample;
 use crate::{Bss, Monoid, StepToken, Verdict};
@@ -157,7 +161,7 @@ impl Bss for TsDetect {
         }
         let alpha = RECIP[(q.seen as usize).min(SPAN - 1)];
         let d = x.x - q.mean;
-        let sigma = q.var.sqrt(); // the one tier-C operation per item
+        let sigma = q.var.sqrt(); // the tier-C operation a circuit replaces (OPEN-2)
         let slack = K * sigma;
         let up = (q.up + d - slack).max(0.0).min(CAP * sigma);
         let down = (q.down - d - slack).max(0.0).min(CAP * sigma);
