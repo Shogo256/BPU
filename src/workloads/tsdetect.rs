@@ -126,8 +126,15 @@ fn newton(v: f64, y: f64) -> f64 {
         return 0.0;
     }
     let t = v * y * y;
-    let y = if t > 0.25 && t < 2.25 { y } else { seed(v) };
-    y * (1.5 - 0.5 * v * y * y)
+    let (y, t) = if t > 0.25 && t < 2.25 {
+        (y, t)
+    } else {
+        let y = seed(v);
+        (y, v * y * y)
+    };
+    // 0.5·t is ((v·y)·y)/2, bit for bit the 0.5·v·y·y it replaced: halving
+    // is exact, so the rounding does not move. Four multiplications, not six.
+    y * (1.5 - 0.5 * t)
 }
 
 /// What the per-item functions read: the alarm state at the last boundary.
