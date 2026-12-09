@@ -129,6 +129,17 @@ impl Bss for Aggregate {
         M::empty()
     }
 
+    /// The definition builds a whole M (64 keys) per item and merges it;
+    /// this updates the one key the item names. Merging the other keys with
+    /// the empty statistics leaves them as they were, so the value is the
+    /// same (checked against the definition in debug builds).
+    fn absorb(mut m: M, _: &(), x: &Keyed) -> M {
+        let f = x.value.fx;
+        let k = &mut m.keys[x.key as usize];
+        *k = k.merge(Stats { s: f as i128, ss: (f as i128) * (f as i128), n: 1, min: f, max: f });
+        m
+    }
+
     fn decide(_: &(), _: &Keyed) -> Verdict {
         Verdict::Drop
     }

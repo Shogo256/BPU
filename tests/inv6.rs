@@ -3,7 +3,8 @@
 //! square root, exponential, logarithm, ...) on the per-item path.
 //!
 //! The per-item path is every function a workload runs once per item:
-//! `contribute`, `record`, `decide`, `advance`, the monoid's `merge`, and
+//! `contribute`, `record`, `decide`, `advance`, the monoid's `merge`, an
+//! overridden `absorb`, and
 //! any function of the same file they call. `view` (per epoch) and
 //! `finalize` (per run) are outside it. The ρ kernel is checked too.
 //!
@@ -14,7 +15,7 @@
 use std::collections::BTreeSet;
 
 /// Per-item entry points.
-const PER_ITEM: [&str; 5] = ["contribute", "record", "decide", "advance", "merge"];
+const PER_ITEM: [&str; 6] = ["contribute", "record", "decide", "advance", "merge", "absorb"];
 
 /// Tier-C operations, as they are spelled in Rust.
 const TIER_C: [&str; 18] = [

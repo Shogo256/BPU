@@ -114,6 +114,61 @@ where
     }
 }
 
+/// The Rust lanes, timing what they are given.
+struct Timed {
+    inner: RustLanes,
+    spent: std::time::Duration,
+}
+
+impl<S: Bss> Lanes<S> for Timed {
+    fn max_rows(&self) -> usize {
+        Lanes::<S>::max_rows(&self.inner)
+    }
+    fn segment(&mut self, view: &S::View, items: &[S::Item], verdicts: &mut Vec<Verdict>) -> S::M {
+        let t = Instant::now();
+        let m = <RustLanes as Lanes<S>>::segment(&mut self.inner, view, items, verdicts);
+        self.spent += t.elapsed();
+        m
+    }
+}
+
+/// Where the time goes at bulk 4096: parsing the text, and the engine on
+/// parsed items, split into the lanes (contribute, record, decide and their
+/// merges) and the rest (advance, merging into the live M, view). Best of
+/// `runs()` for each part.
+fn breakdown<S: Bss>(name: &str, input: &[u8])
+where
+    S::Item: TextItem,
+{
+    let text = std::str::from_utf8(input).unwrap();
+    let (mut parse, mut engine, mut lanes) = (f64::INFINITY, f64::INFINITY, f64::INFINITY);
+    for _ in 0..runs() {
+        let t = Instant::now();
+        let items: Vec<S::Item> = text.lines().map(|l| S::Item::parse(l).unwrap()).collect();
+        parse = parse.min(t.elapsed().as_secs_f64());
+        let mut eng = Engine::<S>::new();
+        let mut timed = Timed { inner: RustLanes::default(), spent: Default::default() };
+        let mut v = Vec::with_capacity(4096);
+        let t = Instant::now();
+        for bulk in items.chunks(4096) {
+            v.clear();
+            eng.run(&mut timed, bulk, &mut v);
+        }
+        engine = engine.min(t.elapsed().as_secs_f64());
+        lanes = lanes.min(timed.spent.as_secs_f64());
+    }
+    println!(
+        "  {name:>9}: parse {:>6.3} s   engine {:>6.3} s (lanes {:>6.3} s, rest {:>6.3} s)   per item: parse {:>5.0} ns, lanes {:>5.0} ns, rest {:>5.0} ns",
+        parse,
+        engine,
+        lanes,
+        engine - lanes,
+        parse / N as f64 * 1e9,
+        lanes / N as f64 * 1e9,
+        (engine - lanes) / N as f64 * 1e9
+    );
+}
+
 /// `--runs N`, default 5.
 fn runs() -> usize {
     let a: Vec<String> = std::env::args().collect();
@@ -146,6 +201,14 @@ fn main() {
     let ag: Vec<Keyed> =
         (0..N).map(|_| Keyed { key: r.below(64) as u16, value: Sample::new(r.noise() * 3.0).unwrap() }).collect();
     let ag = text(&ag);
+    if std::env::args().any(|a| a == "--breakdown") {
+        println!("time per part, {N} items, bulk 4096, 1 thread (best of {})", runs());
+        breakdown::<ZScreen>("zscreen", &zs);
+        breakdown::<TsDetect>("tsdetect", &ts);
+        breakdown::<TopK>("topk", &zs);
+        breakdown::<Aggregate>("aggregate", &ag);
+        return;
+    }
     if only("zscreen") {
         study::<ZScreen>("zscreen", &zs, time);
     }

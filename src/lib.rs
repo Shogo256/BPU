@@ -31,7 +31,7 @@ pub enum Verdict {
 ///     fn merge(self, o: Self) -> Self { o }
 /// }
 /// ```
-pub trait Monoid: Copy {
+pub trait Monoid: Copy + PartialEq {
     /// The unit: `merge(empty(), a) == a`.
     fn empty() -> Self;
     /// Associative and commutative (INV-4, checked by property tests).
@@ -98,6 +98,17 @@ pub trait Bss {
     /// `advance : Q -> Item -> Q` — the sequential core; the only function
     /// that sees the live Q. Touches no M.
     fn advance(q: Self::Q, item: &Self::Item, _: &StepToken) -> Self::Q;
+
+    /// `m ← merge(m, merge(contribute(view, item), record(view, item)))`, in
+    /// place: one item's contribution taken into a partial M. That
+    /// expression is the definition, and the default. A workload whose M is
+    /// large may override it with a cheaper way to the same value (aggregate
+    /// updates one key instead of building and merging a whole M per item).
+    /// The override may not change the value: debug builds check every call
+    /// against the definition (INV-4).
+    fn absorb(m: Self::M, view: &Self::View, item: &Self::Item) -> Self::M {
+        m.merge(Self::contribute(view, item).merge(Self::record(view, item)))
+    }
 
     /// `finalize(s)` of spec/bss.md 2.1: what the run reports once the
     /// stream ends, written after the items that passed. Reads the live
@@ -212,9 +223,8 @@ impl<S: Bss> Engine<S> {
     /// view, the live Q advanced, and a new view every E items.
     #[inline]
     pub fn step(&mut self, item: &S::Item) -> Verdict {
-        let c = S::contribute(&self.view, item).merge(S::record(&self.view, item));
         let v = S::decide(&self.view, item);
-        self.m = self.m.merge(c);
+        self.m = absorb::<S>(self.m, &self.view, item);
         self.q = S::advance(self.q, item, &StepToken(()));
         self.filled += 1;
         self.absorbed += 1;
@@ -317,13 +327,25 @@ impl<S: Bss> Lanes<S> for RustLanes {
     }
 }
 
+/// `S::absorb`, held to its definition in debug builds.
+#[inline]
+fn absorb<S: Bss>(m: S::M, view: &S::View, item: &S::Item) -> S::M {
+    let got = S::absorb(m, view, item);
+    #[cfg(debug_assertions)]
+    assert!(
+        got == m.merge(S::contribute(view, item).merge(S::record(view, item))),
+        "Bss::absorb differs from merge(m, merge(contribute, record)) (INV-4)"
+    );
+    got
+}
+
 /// One lane's share of an epoch: the merged contributions of `items`, all
 /// read from `view`. A pure function of its arguments, so any split of an
 /// epoch into lanes gives parts whose `merge` is the epoch's M.
 pub fn lane_m<S: Bss>(view: &S::View, items: &[S::Item]) -> S::M {
     items
         .iter()
-        .fold(S::M::empty(), |m, x| m.merge(S::contribute(view, x).merge(S::record(view, x))))
+        .fold(S::M::empty(), |m, x| absorb::<S>(m, view, x))
 }
 
 /// The sequential core over `items`, from `q`: what the chain does between
