@@ -26,3 +26,7 @@ rho = []
 [[example]]
 name = "epochs"
 path = "bench/epochs.rs"
+
+[[example]]
+name = "numerics"
+path = "bench/numerics.rs"

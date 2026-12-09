@@ -56,7 +56,7 @@ pub const BINS: usize = 32;
 pub const K2: i128 = 4 * 4;
 const K2F: f64 = 16.0;
 /// Decay of the running statistics: α = 1/64, a constant, not a division.
-const ALPHA: f64 = 1.0 / 64.0;
+pub const ALPHA: f64 = 1.0 / 64.0;
 const ONE_MINUS_ALPHA: f64 = 1.0 - ALPHA;
 
 /// One input: the value as read, and its fixed-point image (computed once,
