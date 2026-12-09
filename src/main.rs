@@ -12,17 +12,19 @@ use std::process::ExitCode;
 const DEFAULT_BULK: usize = 4096;
 
 const USAGE: &str = "\
-usage: bpu run <workload> [FILE] [--bulk N] [--quiet] [--theme mono|green|amber]
+usage: bpu run <workload> [FILE] [--epoch E] [--bulk N] [--quiet] [--theme mono|green|amber]
        bpu list
 
 Reads one item per line from FILE (or stdin) and writes the items that pass
-to stdout. The banner goes to stderr, and only when stdout is a terminal;
+to stdout. --epoch sets the epoch length E, which can change the result;
+--bulk only changes performance. The banner goes to stderr, and only when stdout is a terminal;
 otherwise, or with --quiet, a one-line summary goes to stderr.";
 
 struct Opts {
     workload: String,
     file: Option<String>,
     bulk: usize,
+    epoch: Option<usize>,
     quiet: bool,
     theme: Theme,
 }
@@ -30,12 +32,16 @@ struct Opts {
 fn parse(args: &[String]) -> Result<Opts, String> {
     let mut it = args.iter();
     let workload = it.next().ok_or("missing workload")?.clone();
-    let mut o = Opts { workload, file: None, bulk: DEFAULT_BULK, quiet: false, theme: Theme::Mono };
+    let mut o = Opts { workload, file: None, bulk: DEFAULT_BULK, epoch: None, quiet: false, theme: Theme::Mono };
     while let Some(a) = it.next() {
         match a.as_str() {
             "--bulk" => {
                 let v = it.next().ok_or("--bulk needs a value")?;
                 o.bulk = v.parse().ok().filter(|&n| n > 0).ok_or("--bulk must be a positive integer")?;
+            }
+            "--epoch" => {
+                let v = it.next().ok_or("--epoch needs a value")?;
+                o.epoch = Some(v.parse().ok().filter(|&n| n > 0).ok_or("--epoch must be a positive integer")?);
             }
             "--quiet" | "-q" => o.quiet = true,
             "--theme" => {
@@ -58,6 +64,7 @@ where
     S::Item: TextItem,
 {
     let r = resident::<S>();
+    let epoch = o.epoch.unwrap_or(S::EPOCH);
     let input: Box<dyn BufRead> = match o.file.as_deref() {
         None | Some("-") => Box::new(io::stdin().lock()),
         Some(p) => Box::new(BufReader::new(std::fs::File::open(p).map_err(|e| format!("{p}: {e}"))?)),
@@ -65,16 +72,16 @@ where
     let banner = !o.quiet && io::stdout().is_terminal();
     let style = Style::from_env(o.theme);
     if banner {
-        eprint!("{}", style.start(r, o.bulk));
+        eprint!("{}", style.start(r, epoch, o.bulk));
     }
-    let mut engine = Engine::<S>::new();
+    let mut engine = Engine::<S>::with_epoch(epoch);
     let mut out = io::BufWriter::new(io::stdout().lock());
     let counts = driver::run(&mut engine, input, &mut out, o.bulk)?;
     let peak = peak_rss();
     if banner {
         eprint!("{}", style.end(counts.items, counts.passed, peak));
     } else {
-        eprintln!("{}", one_line(r, o.bulk, counts.items, counts.passed, peak));
+        eprintln!("{}", one_line(r, epoch, o.bulk, counts.items, counts.passed, peak));
     }
     Ok(())
 }
@@ -83,7 +90,11 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("list") => {
-            println!("zscreen  screening by running z-score (carry {} B)", resident::<ZScreen>());
+            println!(
+                "zscreen  screening against the distribution seen so far (carry {} B, epoch {})",
+                resident::<ZScreen>(),
+                ZScreen::EPOCH
+            );
             Ok(())
         }
         Some("run") => parse(&args[1..]).and_then(|o| match o.workload.as_str() {

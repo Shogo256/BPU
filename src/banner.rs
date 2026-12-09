@@ -86,10 +86,12 @@ impl Style {
         )
     }
 
-    /// Start frame: resident state R and bulk size.
-    pub fn start(&self, resident: usize, bulk: usize) -> String {
+    /// Start frame: resident state R, epoch length E (semantic) and bulk
+    /// size (performance only).
+    pub fn start(&self, resident: usize, epoch: usize, bulk: usize) -> String {
         let mut s = self.head();
         let _ = writeln!(s, "       carry  {:>12} B", group(resident as u64));
+        let _ = writeln!(s, "       epoch  {:>12} rows", group(epoch as u64));
         let _ = writeln!(s, "       bulk   {:>12} rows", group(bulk as u64));
         s
     }
@@ -112,9 +114,9 @@ impl Style {
 }
 
 /// The one-line form, for --quiet, CI and non-interactive runs.
-pub fn one_line(resident: usize, bulk: usize, items: u64, passed: u64, peak: Option<u64>) -> String {
+pub fn one_line(resident: usize, epoch: usize, bulk: usize, items: u64, passed: u64, peak: Option<u64>) -> String {
     let peak = peak.map_or_else(|| "-".to_string(), |p| p.to_string());
-    format!("bpu: carry={resident}B bulk={bulk} in={items} pass={passed} peak={peak}B")
+    format!("bpu: carry={resident}B epoch={epoch} bulk={bulk} in={items} pass={passed} peak={peak}B")
 }
 
 /// 1234567 -> "1,234,567"
@@ -145,7 +147,7 @@ mod tests {
     #[test]
     fn ascii_frame_has_no_ambiguous_width_chars() {
         let s = Style { unicode: false, color: false, theme: Theme::Mono };
-        assert!(s.start(312, 4096).is_ascii());
+        assert!(s.start(688, 1024, 4096).is_ascii());
         assert!(s.end(10, 1, Some(4096)).is_ascii());
     }
 }

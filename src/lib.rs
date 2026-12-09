@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! BSS core: the state split S = (M, Q), the update signatures of spec/bss.md 2.3,
-//! and the one function (`Engine::step`) that fixes their per-item order.
+//! BSS core: the state split S = (M, Q), the update signatures and the epoch
+//! semantics of spec/bss.md 2.3, and the one function (`Engine::step`) that
+//! runs the Q chain and places the epoch boundaries.
+//!
+//! The rule: every per-item function reads the epoch's snapshot; only
+//! `advance` sees the live Q.
 
 pub mod banner;
 pub mod driver;
@@ -34,17 +38,16 @@ pub trait Monoid: Copy {
     fn merge(self, other: Self) -> Self;
 }
 
-/// Proof that the caller is `Engine::step`.
-///
-/// `record` and `advance` take one, and only this crate can make one, so a
-/// driver cannot call them on its own or in the wrong order (spec/bss.md 2.3,
-/// per-item order).
+/// Proof that the caller is `Engine::step` (or `chain_q`, which runs the
+/// same chain). Only this crate can make one, so a driver or a lane cannot
+/// call `advance` itself: it cannot skip an item, advance twice, reorder the
+/// chain, or take a snapshot off an epoch boundary.
 pub struct StepToken(());
 
 /// A BSS program (spec/bss.md 2.3).
 ///
-/// The signatures are the enforcement of INV-5: `advance` has no M among its
-/// arguments, so no path reads M and writes Q.
+/// INV-5 lives in the signatures: `advance` has neither M nor a snapshot
+/// among its arguments, and the per-item functions see only the snapshot.
 pub trait Bss {
     type Item;
     /// Monoid part. Value type (INV-1).
@@ -55,77 +58,105 @@ pub trait Bss {
     /// |M| + |Q| in bytes, written as a formula of the type parameters.
     /// Checked against the real layout at compile time: adding a field
     /// without updating this fails the build (INV-1).
-    const RESIDENT: usize;
+    const STATE: usize;
+
+    /// The epoch length E in items: the model parameter of spec/bss.md 2.3
+    /// (provisional until OPEN-7 decides it per workload).
+    const EPOCH: usize;
 
     fn init_q() -> Self::Q;
 
-    /// `contribute : Item -> M`
-    fn contribute(item: &Self::Item) -> Self::M;
+    /// `contribute : &Snapshot -> Item -> M`
+    fn contribute(s: &Snapshot<Self>, item: &Self::Item) -> Self::M;
 
-    /// `record : &Q -> Item -> M` — the permitted crossing, Q read into M.
-    /// Sees Q *before* this item's `advance`.
-    fn record(q: &Self::Q, item: &Self::Item, _: &StepToken) -> Self::M;
+    /// `record : &Snapshot -> Item -> M` — the permitted crossing: the
+    /// snapshot's Q read into M.
+    fn record(s: &Snapshot<Self>, item: &Self::Item) -> Self::M;
 
-    /// `advance : Q -> Item -> Q` — touches no M.
+    /// `decide : &Snapshot -> Item -> Verdict` — reads only.
+    fn decide(s: &Snapshot<Self>, item: &Self::Item) -> Verdict;
+
+    /// `advance : Q -> Item -> Q` — the sequential core; the only function
+    /// that sees the live Q. Touches no M.
     fn advance(q: Self::Q, item: &Self::Item, _: &StepToken) -> Self::Q;
+}
 
-    /// `decide : &M -> &Q -> Item -> Verdict` — reads only; sees the state
-    /// after this item's update.
-    fn decide(m: &Self::M, q: &Self::Q, item: &Self::Item) -> Verdict;
+/// (M, Q) as it stood at the last epoch boundary; `init()` before the first.
+pub struct Snapshot<S: Bss + ?Sized> {
+    pub m: S::M,
+    pub q: S::Q,
+}
+
+impl<S: Bss + ?Sized> Clone for Snapshot<S> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<S: Bss + ?Sized> Copy for Snapshot<S> {}
+
+impl<S: Bss + ?Sized> Snapshot<S> {
+    /// `init()`: the snapshot the first epoch reads.
+    pub fn init() -> Self {
+        Snapshot { m: S::M::empty(), q: S::init_q() }
+    }
 }
 
 struct Resident<S: ?Sized>(core::marker::PhantomData<S>);
 
 impl<S: Bss> Resident<S> {
-    const BYTES: usize = size_of::<S::M>() + size_of::<S::Q>();
+    const STATE: usize = size_of::<S::M>() + size_of::<S::Q>();
     /// Evaluated when `Engine::<S>` is instantiated: a mismatch is a build error.
     const CHECK: () = assert!(
-        Self::BYTES == S::RESIDENT,
-        "INV-1: |M| + |Q| differs from the declared Bss::RESIDENT"
+        Self::STATE == S::STATE,
+        "INV-1: |M| + |Q| differs from the declared Bss::STATE"
     );
 }
 
-/// R for a program, from the layout of its state types (a compile-time constant).
-///
-/// A declared `RESIDENT` that disagrees with the layout fails the build:
+/// A declared `STATE` that disagrees with the layout fails the build:
 ///
 /// ```compile_fail
-/// use bpu::{Bss, Monoid, StepToken, Verdict};
+/// use bpu::{Bss, Monoid, Snapshot, StepToken, Verdict};
 /// #[derive(Clone, Copy)] struct M(u64);
 /// impl Monoid for M { fn empty() -> Self { M(0) } fn merge(self, o: Self) -> Self { M(self.0 + o.0) } }
 /// struct Wrong;
 /// impl Bss for Wrong {
 ///     type Item = f64; type M = M; type Q = u64;
-///     const RESIDENT: usize = 8; // the layout is 16
+///     const STATE: usize = 8; // the layout is 16
+///     const EPOCH: usize = 4;
 ///     fn init_q() -> u64 { 0 }
-///     fn contribute(_: &f64) -> M { M(1) }
-///     fn record(_: &u64, _: &f64, _: &StepToken) -> M { M(0) }
+///     fn contribute(_: &Snapshot<Self>, _: &f64) -> M { M(1) }
+///     fn record(_: &Snapshot<Self>, _: &f64) -> M { M(0) }
+///     fn decide(_: &Snapshot<Self>, _: &f64) -> Verdict { Verdict::Drop }
 ///     fn advance(q: u64, _: &f64, _: &StepToken) -> u64 { q + 1 }
-///     fn decide(_: &M, _: &u64, _: &f64) -> Verdict { Verdict::Drop }
 /// }
 /// let _ = bpu::resident::<Wrong>();
 /// ```
 ///
-/// `record` and `advance` cannot be called from outside, since no `StepToken`
-/// can be made there:
+/// `advance` cannot be called from outside, since no `StepToken` can be made
+/// there:
 ///
 /// ```compile_fail
 /// let t = bpu::StepToken(());
 /// ```
 #[doc(hidden)]
-pub const fn _resident_doc() {}
+pub const fn _inv_doc() {}
 
-/// R for a program, from the layout of its state types (a compile-time constant).
+/// R = 2(|M| + |Q|): the live state and the snapshot (spec/bpu.md 3.1).
+/// A compile-time constant.
 pub const fn resident<S: Bss>() -> usize {
     #[allow(clippy::let_unit_value)]
     let () = Resident::<S>::CHECK;
-    Resident::<S>::BYTES
+    2 * Resident::<S>::STATE
 }
 
-/// The resident state of one run: (M, Q).
+/// The sequential reference: the live (M, Q), the snapshot, and the position
+/// in the current epoch.
 pub struct Engine<S: Bss> {
     m: S::M,
     q: S::Q,
+    snap: Snapshot<S>,
+    epoch: usize,
+    filled: usize,
 }
 
 impl<S: Bss> Default for Engine<S> {
@@ -135,21 +166,34 @@ impl<S: Bss> Default for Engine<S> {
 }
 
 impl<S: Bss> Engine<S> {
+    /// An engine with the program's own epoch length.
     pub fn new() -> Self {
-        #[allow(clippy::let_unit_value)]
-        let () = Resident::<S>::CHECK;
-        Engine { m: S::M::empty(), q: S::init_q() }
+        Self::with_epoch(S::EPOCH)
     }
 
-    /// One item, in the order spec/bss.md 2.3 fixes:
-    /// ① record with the Q before update, ② advance Q, ③ decide.
+    /// An engine with epoch length `epoch` (for OPEN-7 measurements and tests).
+    pub fn with_epoch(epoch: usize) -> Self {
+        #[allow(clippy::let_unit_value)]
+        let () = Resident::<S>::CHECK;
+        assert!(epoch > 0, "the epoch length must be positive");
+        let snap = Snapshot::init();
+        Engine { m: snap.m, q: snap.q, snap, epoch, filled: 0 }
+    }
+
+    /// One item (spec/bss.md 2.3): the contribution and the verdict from the
+    /// snapshot, the live Q advanced, and a new snapshot every E items.
     #[inline]
     pub fn step(&mut self, item: &S::Item) -> Verdict {
-        let t = StepToken(());
-        let r = S::record(&self.q, item, &t);
-        self.m = self.m.merge(S::contribute(item).merge(r));
-        self.q = S::advance(self.q, item, &t);
-        S::decide(&self.m, &self.q, item)
+        let c = S::contribute(&self.snap, item).merge(S::record(&self.snap, item));
+        let v = S::decide(&self.snap, item);
+        self.m = self.m.merge(c);
+        self.q = S::advance(self.q, item, &StepToken(()));
+        self.filled += 1;
+        if self.filled == self.epoch {
+            self.snap = Snapshot { m: self.m, q: self.q };
+            self.filled = 0;
+        }
+        v
     }
 
     pub fn m(&self) -> &S::M {
@@ -159,19 +203,28 @@ impl<S: Bss> Engine<S> {
     pub fn q(&self) -> &S::Q {
         &self.q
     }
+
+    pub fn snapshot(&self) -> &Snapshot<S> {
+        &self.snap
+    }
+
+    pub fn epoch(&self) -> usize {
+        self.epoch
+    }
 }
 
-/// The M a run of `items` contributes, starting from Q = `q0`, and the Q it
-/// ends at. This is one lane's share: the property tests split a stream into
-/// lanes, run each from the Q the single chain reached at its start, `merge`
-/// the parts, and compare with `Engine::step` run straight through (INV-4).
-pub fn lane_m<S: Bss>(q0: S::Q, items: &[S::Item]) -> (S::M, S::Q) {
+/// One lane's share of an epoch: the merged contributions of `items`, all
+/// read from `snap`. A pure function of its arguments, so any split of an
+/// epoch into lanes gives parts whose `merge` is the epoch's M.
+pub fn lane_m<S: Bss>(snap: &Snapshot<S>, items: &[S::Item]) -> S::M {
+    items
+        .iter()
+        .fold(S::M::empty(), |m, x| m.merge(S::contribute(snap, x).merge(S::record(snap, x))))
+}
+
+/// The sequential core over `items`, from `q`: what the chain does between
+/// two snapshots.
+pub fn chain_q<S: Bss>(q: S::Q, items: &[S::Item]) -> S::Q {
     let t = StepToken(());
-    let mut m = S::M::empty();
-    let mut q = q0;
-    for item in items {
-        m = m.merge(S::contribute(item).merge(S::record(&q, item, &t)));
-        q = S::advance(q, item, &t);
-    }
-    (m, q)
+    items.iter().fold(q, |q, x| S::advance(q, x, &t))
 }

@@ -2,8 +2,8 @@
 //! Properties of the BSS core (spec/bpu.md 5.1).
 
 use bpu::driver::{self, TextItem};
-use bpu::workloads::zscreen::{self, ZScreen};
-use bpu::{lane_m, resident, Bss, Engine, Monoid, StepToken, Verdict};
+use bpu::workloads::zscreen::{self, Sample, ZScreen};
+use bpu::{chain_q, lane_m, resident, Bss, Engine, Monoid, Snapshot, StepToken, Verdict};
 
 /// xorshift64*: deterministic, no dependency.
 struct Rng(u64);
@@ -28,57 +28,68 @@ impl Rng {
     }
 }
 
-fn stream(seed: u64, n: usize) -> Vec<f64> {
+fn stream(seed: u64, n: usize) -> Vec<Sample> {
     let mut r = Rng(seed | 1);
-    (0..n).map(|_| r.sample()).collect()
+    (0..n).map(|_| Sample::new(r.sample()).unwrap()).collect()
 }
 
-/// INV-1: the concrete R of this instantiation (the general formula lives in
-/// `ZScreen::RESIDENT`; the number is isolated here as a regression value).
+/// INV-1: the concrete sizes of this instantiation (the general formula
+/// lives in `ZScreen::STATE`; the numbers are isolated here as regression
+/// values).
 #[test]
-fn zscreen_resident_is_fixed() {
-    assert_eq!(resident::<ZScreen>(), (3 + zscreen::BINS) * 8 + 32);
-    assert_eq!(resident::<ZScreen>(), 312);
+fn zscreen_state_is_fixed() {
+    assert_eq!(ZScreen::STATE, 344);
+    assert_eq!(resident::<ZScreen>(), 2 * 344);
 }
 
-/// INV-4: split a stream into random lanes, run each lane from the Q the
-/// single chain had reached at its start, merge the parts in a random tree,
-/// and get the M of the straight sequential run.
-#[test]
-fn m_is_independent_of_lane_split() {
-    let mut r = Rng(0x5eed);
-    for case in 0..200 {
-        let items = stream(case + 1, 1 + r.below(3000) as usize);
-
-        let mut eng = Engine::<ZScreen>::new();
-        for x in &items {
-            eng.step(x);
+/// Runs `items` with epoch `e`, simulating lanes: each epoch's items are
+/// dealt to random lanes, each lane's M and verdicts come from the snapshot
+/// alone, the parts merge in a random tree, and Q runs as one chain.
+fn run_in_lanes(items: &[Sample], e: usize, r: &mut Rng) -> (Vec<Verdict>, zscreen::M, zscreen::Q) {
+    let mut snap = Snapshot::<ZScreen>::init();
+    let mut verdicts = vec![Verdict::Drop; items.len()];
+    for (k, epoch) in items.chunks(e).enumerate() {
+        let lanes = 1 + r.below(8) as usize;
+        let mut dealt: Vec<Vec<(usize, Sample)>> = vec![Vec::new(); lanes];
+        for (j, x) in epoch.iter().enumerate() {
+            dealt[r.below(lanes as u64) as usize].push((k * e + j, *x));
         }
-
-        // random cut points
-        let mut cuts: Vec<usize> = (0..r.below(12)).map(|_| r.below(items.len() as u64) as usize).collect();
-        cuts.push(0);
-        cuts.push(items.len());
-        cuts.sort_unstable();
-        cuts.dedup();
-
+        // each lane in its own (arbitrary) order: the lane result may not depend on it
         let mut parts = Vec::new();
-        let mut q = ZScreen::init_q();
-        for w in cuts.windows(2) {
-            let (m, q_end) = lane_m::<ZScreen>(q, &items[w[0]..w[1]]);
-            parts.push(m);
-            q = q_end;
+        for lane in dealt.iter_mut().rev() {
+            for (i, x) in lane.iter() {
+                verdicts[*i] = ZScreen::decide(&snap, x);
+            }
+            let xs: Vec<Sample> = lane.iter().map(|(_, x)| *x).collect();
+            parts.push(lane_m::<ZScreen>(&snap, &xs));
         }
-        assert_eq!(q, *eng.q(), "case {case}: Q chain differs");
-
-        // merge in a random tree order
         while parts.len() > 1 {
             let i = r.below(parts.len() as u64 - 1) as usize;
             let b = parts.remove(i + 1);
             parts[i] = parts[i].merge(b);
         }
-        let m = parts.pop().unwrap_or_else(zscreen::M::empty);
-        assert_eq!(m, *eng.m(), "case {case}: {} items, cuts {:?}", items.len(), cuts);
+        snap = Snapshot { m: snap.m.merge(parts[0]), q: chain_q::<ZScreen>(snap.q, epoch) };
+    }
+    (verdicts, snap.m, snap.q)
+}
+
+/// Lane-count independence (spec/bpu.md 5.1), and with it INV-4: with E
+/// fixed, any dealing of each epoch into lanes gives the verdicts, M and Q
+/// of the sequential engine, bit for bit.
+#[test]
+fn result_is_independent_of_lanes() {
+    let mut r = Rng(0x5eed);
+    for case in 0..200u64 {
+        let items = stream(case + 1, 1 + r.below(5000) as usize);
+        let e = [1, 2, 7, 64, 1024, 4096][case as usize % 6];
+
+        let mut eng = Engine::<ZScreen>::with_epoch(e);
+        let seq: Vec<Verdict> = items.iter().map(|x| eng.step(x)).collect();
+
+        let (par, m, q) = run_in_lanes(&items, e, &mut r);
+        assert_eq!(par, seq, "case {case}: verdicts, E = {e}");
+        assert_eq!(m, *eng.m(), "case {case}: M, E = {e}");
+        assert_eq!(q, *eng.q(), "case {case}: Q, E = {e}");
     }
 }
 
@@ -86,7 +97,7 @@ fn m_is_independent_of_lane_split() {
 #[test]
 fn empty_is_unit() {
     let items = stream(7, 500);
-    let (m, _) = lane_m::<ZScreen>(ZScreen::init_q(), &items);
+    let m = lane_m::<ZScreen>(&Snapshot::init(), &items);
     assert_eq!(zscreen::M::empty().merge(m), m);
     assert_eq!(m.merge(zscreen::M::empty()), m);
 }
@@ -100,72 +111,93 @@ fn output_is_independent_of_bulk_size() {
         x.write(&mut text).unwrap();
     }
 
-    let mut reference: Option<(Vec<u8>, u64, u64)> = None;
-    for bulk in [1, 2, 3, 7, 64, 1000, 4096, 19_999, 20_000, 1 << 20] {
-        let mut eng = Engine::<ZScreen>::new();
-        let mut out = Vec::new();
-        let c = driver::run(&mut eng, &text[..], &mut out, bulk).unwrap();
-        assert_eq!(c.items, items.len() as u64);
-        assert_eq!(c.bulks, (items.len() as u64).div_ceil(bulk as u64));
-        let got = (out, c.passed, eng.m().n);
-        match &reference {
-            None => reference = Some(got),
-            Some(want) => assert_eq!(&got, want, "bulk {bulk}"),
+    for e in [1, 100, 1024] {
+        let mut reference: Option<(Vec<u8>, u64, zscreen::M)> = None;
+        for bulk in [1, 2, 3, 7, 64, 1000, 1024, 4096, 19_999, 20_000, 1 << 20] {
+            let mut eng = Engine::<ZScreen>::with_epoch(e);
+            let mut out = Vec::new();
+            let c = driver::run(&mut eng, &text[..], &mut out, bulk).unwrap();
+            assert_eq!(c.items, items.len() as u64);
+            assert_eq!(c.bulks, (items.len() as u64).div_ceil(bulk as u64));
+            let got = (out, c.passed, *eng.m());
+            match &reference {
+                None => reference = Some(got),
+                Some(want) => assert_eq!(&got, want, "E = {e}, bulk {bulk}"),
+            }
         }
+        let (_, passed, _) = reference.unwrap();
+        assert!(passed > 0 && passed < items.len() as u64 / 10, "E = {e}: should pass a few, passed {passed}");
     }
-    let (_, passed, _) = reference.unwrap();
-    assert!(passed > 0 && passed < items.len() as u64 / 10, "screen should pass a few: {passed}");
 }
 
-/// The order of spec/bss.md 2.3: `record` sees Q before `advance`, `decide`
-/// sees it after. A probe whose Q counts items makes both visible.
+/// The epoch semantics: item i reads the snapshot of all epochs before
+/// ⌊i/E⌋, and the first epoch reads init(). A probe whose Q counts items
+/// and whose M counts contributions makes both visible.
 struct Probe;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Seen(u64);
-impl Monoid for Seen {
+struct Count(u64);
+impl Monoid for Count {
     fn empty() -> Self {
-        Seen(0)
+        Count(0)
     }
     fn merge(self, o: Self) -> Self {
-        Seen(self.0 + o.0)
+        Count(self.0 + o.0)
     }
 }
 
+/// The probe checks every read against the epoch it expects (the item is
+/// its own index i), and fails loudly on a mismatch.
+const PROBE_E: u64 = 10;
+
 impl Bss for Probe {
     type Item = u64;
-    type M = Seen;
+    type M = Count;
     type Q = u64;
-    const RESIDENT: usize = 16;
+    const STATE: usize = 16;
+    const EPOCH: usize = PROBE_E as usize;
     fn init_q() -> u64 {
         0
     }
-    fn contribute(_: &u64) -> Seen {
-        Seen(0)
+    fn contribute(s: &Snapshot<Self>, i: &u64) -> Count {
+        assert_eq!(s.m.0, i / PROBE_E * PROBE_E, "contribute at {i} saw M off its epoch");
+        Count(1)
     }
-    /// Records, for item i (0-based, carried as the item), whether Q was still i.
-    fn record(q: &u64, i: &u64, _: &StepToken) -> Seen {
-        Seen(u64::from(*q == *i))
+    fn record(s: &Snapshot<Self>, i: &u64) -> Count {
+        assert_eq!(s.q, i / PROBE_E * PROBE_E, "record at {i} saw Q off its epoch");
+        Count(0)
     }
-    fn advance(q: u64, _: &u64, _: &StepToken) -> u64 {
-        q + 1
-    }
-    fn decide(_: &Seen, q: &u64, i: &u64) -> Verdict {
-        if *q == *i + 1 {
+    fn decide(s: &Snapshot<Self>, i: &u64) -> Verdict {
+        if s.q == i / PROBE_E * PROBE_E && s.m.0 == s.q {
             Verdict::Pass
         } else {
             Verdict::Drop
         }
     }
+    fn advance(q: u64, _: &u64, _: &StepToken) -> u64 {
+        q + 1
+    }
 }
 
 #[test]
-fn record_sees_q_before_advance_and_decide_after() {
+fn every_per_item_read_is_the_epoch_snapshot() {
     let mut eng = Engine::<Probe>::new();
-    for i in 0..100u64 {
-        assert_eq!(eng.step(&i), Verdict::Pass, "decide saw Q before advance at item {i}");
+    for i in 0..105u64 {
+        assert_eq!(eng.step(&i), Verdict::Pass, "item {i}");
     }
-    assert_eq!(eng.m().0, 100, "record saw Q after advance");
+    // the live state is exact; the snapshot stops at the last boundary
+    assert_eq!((eng.m().0, *eng.q()), (105, 105));
+    assert_eq!((eng.snapshot().m.0, eng.snapshot().q), (100, 100));
+}
+
+/// The first epoch reads init() and is defined: zscreen drops everything
+/// there (an empty M has no spread to stand out from), with no special case.
+#[test]
+fn first_epoch_reads_init() {
+    let items = stream(3, 50);
+    let mut eng = Engine::<ZScreen>::with_epoch(64);
+    assert!(items.iter().all(|x| eng.step(x) == Verdict::Drop));
+    assert_eq!(eng.snapshot().m, zscreen::M::empty());
 }
 
 #[test]
@@ -173,6 +205,8 @@ fn bad_input_names_its_line() {
     let mut eng = Engine::<ZScreen>::new();
     let e = driver::run(&mut eng, &b"1\n2\n\nx\n"[..], &mut Vec::new(), 2).unwrap_err();
     assert!(e.starts_with("line 4:"), "{e}");
-    let e = driver::run(&mut Engine::<ZScreen>::new(), &b"inf\n"[..], &mut Vec::new(), 2).unwrap_err();
-    assert!(e.contains("not finite"), "{e}");
+    for bad in ["inf", "NaN", "40000", "-32768"] {
+        let e = driver::run(&mut Engine::<ZScreen>::new(), bad.as_bytes(), &mut Vec::new(), 2).unwrap_err();
+        assert!(e.contains("not finite") || e.contains("out of range"), "{bad}: {e}");
+    }
 }
