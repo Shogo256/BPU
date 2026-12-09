@@ -22,15 +22,26 @@
 //! the CUSUM alone would compose (max-plus affine maps form a monoid, but
 //! not a commutative one); the alarm alone would compose (maps on a finite
 //! set); but the baseline's update is gated by the alarm and feeds the
-//! CUSUM, so the whole has no small composable form. Q is 48 bytes.
+//! CUSUM, so the whole has no small composable form. Q is 56 bytes.
 //!
-//! Tier C: `advance` takes one square root per item (σ from the EWMA
-//! variance). `view` cannot take it, because `advance` reads no view, and
-//! must not, by INV-5's signature. Since OPEN-2's decision the per-item path
-//! of a circuit has no square root (spec/bpu.md 3.2, INV-6); a Newton step
-//! for 1/σ changes no verdict and its error is explained (spec/open.md,
-//! OPEN-2). This reference keeps the square root until the switch is
-//! decided, which must happen before F-3 holds a circuit to it bit for bit.
+//! Tier C: none. σ is needed per item and `view` cannot supply it, since
+//! `advance` reads no view (INV-5). So Q carries y ≈ 1/σ and takes two
+//! Newton steps per item, multiplications only (`newton`); σ = var·y. This
+//! is tsdetect's definition (OPEN-2, spec/bpu.md 3.2); it replaced a square
+//! root.
+//!
+//! Why two: after an item moves the variance by a relative δ, one step
+//! leaves σ off by |(1 − δ/2)·√(1 + δ) − 1| and each further step squares
+//! that (e → 1.5e²). An item enters the baseline only below the alarm,
+//! |d| < (H + K)·σ, so δ ≤ ((H + K)² − 1)·α and one step's error stays
+//! under about 2.67% after warm-up, two steps' under about 1.07e-3. One
+//! step flipped verdicts at the threshold (on data built to graze it, two
+//! detections in 1,077 anomalies); two flipped none in 9·10^6 items
+//! (spec/open.md, OPEN-2). Two steps are still an approximation: an item
+//! within about 1e-3 of a threshold right after a large jump of the
+//! variance can flip. During warm-up, α = 1/n, the error has no such
+//! bound; no alarm can rise then, and its effect carried past warm-up is
+//! bounded only empirically.
 
 use crate::workloads::zscreen::Sample;
 use crate::{Bss, Monoid, StepToken, Verdict};
@@ -95,8 +106,28 @@ pub struct Q {
     /// CUSUM of upward and downward deviation, in data units.
     pub up: f64,
     pub down: f64,
+    /// ≈ 1/√var, two Newton steps behind the variance (0 while var is 0).
+    pub y: f64,
     pub seen: u64,
     pub alarm: bool,
+}
+
+/// A first guess at 1/√v from the bits of v: a shift and a subtraction on
+/// the integer image, no tier-C operation.
+fn seed(v: f64) -> f64 {
+    f64::from_bits(0x5FE6_EB50_C7B5_37A9u64.wrapping_sub(v.to_bits() >> 1))
+}
+
+/// One Newton step towards 1/√v from y, multiplications only; y is first
+/// re-seeded from v's bits when v·y² lies outside (0.25, 2.25), where one
+/// step would not bring it close.
+fn newton(v: f64, y: f64) -> f64 {
+    if v <= 0.0 {
+        return 0.0;
+    }
+    let t = v * y * y;
+    let y = if t > 0.25 && t < 2.25 { y } else { seed(v) };
+    y * (1.5 - 0.5 * v * y * y)
 }
 
 /// What the per-item functions read: the alarm state at the last boundary.
@@ -118,10 +149,10 @@ impl Bss for TsDetect {
     type View = View;
 
     // M: s, ss (i128) + n, in_alarm, padded to i128's alignment;
-    // Q: mean, var, up, down, seen (8 bytes each) + alarm, padded to 8;
+    // Q: mean, var, up, down, y, seen (8 bytes each) + alarm, padded to 8;
     // View: alarm.
     const RESIDENT: usize = round_up(2 * size_of::<i128>() + 2 * 8, align_of::<i128>())
-        + round_up(5 * 8 + size_of::<bool>(), 8)
+        + round_up(6 * 8 + size_of::<bool>(), 8)
         + size_of::<bool>();
 
     // Provisional (OPEN-7): the largest measured E that detects exactly the
@@ -131,7 +162,7 @@ impl Bss for TsDetect {
     const EPOCH: usize = 4;
 
     fn init_q() -> Q {
-        Q { mean: 0.0, var: 0.0, up: 0.0, down: 0.0, seen: 0, alarm: false }
+        Q { mean: 0.0, var: 0.0, up: 0.0, down: 0.0, y: 0.0, seen: 0, alarm: false }
     }
 
     fn view(_: &M, q: &Q) -> View {
@@ -161,7 +192,7 @@ impl Bss for TsDetect {
         }
         let alpha = RECIP[(q.seen as usize).min(SPAN - 1)];
         let d = x.x - q.mean;
-        let sigma = q.var.sqrt(); // the tier-C operation a circuit replaces (OPEN-2)
+        let sigma = q.var * q.y; // ≈ √var, without a square root (OPEN-2)
         let slack = K * sigma;
         let up = (q.up + d - slack).max(0.0).min(CAP * sigma);
         let down = (q.down - d - slack).max(0.0).min(CAP * sigma);
@@ -176,6 +207,6 @@ impl Bss for TsDetect {
         } else {
             (q.mean + alpha * d, (1.0 - alpha) * (q.var + alpha * d * d))
         };
-        Q { mean, var, up, down, seen: q.seen + 1, alarm }
+        Q { mean, var, up, down, y: newton(var, newton(var, q.y)), seen: q.seen + 1, alarm }
     }
 }

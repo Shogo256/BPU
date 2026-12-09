@@ -199,11 +199,15 @@ fn tsdetect_study() {
         // the mirror at f64 is the production workload, bit for bit
         let mut eng = Engine::<TsDetect>::with_epoch(1);
         let prod: Vec<bool> = items.iter().map(|x| eng.step(x) == Verdict::Pass).collect();
+        // production is two Newton steps (OPEN-2); its mirror must match it.
+        // The engine's verdict at E = 1 reads the view frozen after the
+        // previous item, so it lags the mirror's by one.
+        let (prod_mirror, _) = ts_run(&items, TsCfg { newton: true, steps: 2, ..TS_F64 });
+        let lag: Vec<bool> = std::iter::once(false).chain(prod_mirror.iter().copied()).take(N).collect();
+        assert_eq!(prod, lag, "the two-step Newton mirror of tsdetect is not the workload");
+        // the comparisons below keep the square root as their reference, as
+        // when they were first measured
         let (base, range) = ts_run(&items, TS_F64);
-        // the engine's verdict at E = 1 reads the view frozen after the
-        // previous item, so it lags the mirror's by one
-        let lag: Vec<bool> = std::iter::once(false).chain(base.iter().copied()).take(N).collect();
-        assert_eq!(prod, lag, "the f64 mirror of tsdetect is not the workload");
         let n1 = caught(&base, &an);
         println!();
         println!("tsdetect, values around {} (σ ≈ {:.3}): {} anomalies caught at f64", 10.0 * scale, 0.577 * scale, n1);
@@ -582,6 +586,19 @@ fn ts_threshold_study() {
 }
 
 fn main() {
+    // --dump-labeled SEED PATH: write ts_labeled(SEED) as CLI input
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|a| a == "--dump-labeled") {
+        use bpu::driver::TextItem;
+        let seed = u64::from_str_radix(args[i + 1].trim_start_matches("0x"), 16).unwrap();
+        let (items, _) = ts_labeled(seed, 2_000_000);
+        let mut out = Vec::new();
+        for x in &items {
+            x.write(&mut out).unwrap();
+        }
+        std::fs::write(&args[i + 2], out).unwrap();
+        return;
+    }
     if std::env::args().any(|a| a == "--trace") {
         newton_trace();
         return;

@@ -37,9 +37,9 @@ fn signal(r: &mut Rng, n: usize, at: &[usize], len: usize, shift: f64) -> Vec<Sa
 fn tsdetect_resident_is_fixed() {
     use core::mem::size_of;
     assert_eq!(size_of::<tsdetect::M>(), 48);
-    assert_eq!(size_of::<tsdetect::Q>(), 48);
+    assert_eq!(size_of::<tsdetect::Q>(), 56);
     assert_eq!(size_of::<tsdetect::View>(), 1);
-    assert_eq!(resident::<TsDetect>(), 97);
+    assert_eq!(resident::<TsDetect>(), 105);
 }
 
 /// Lane independence (spec/bpu.md 5.1) for tsdetect: each epoch dealt to

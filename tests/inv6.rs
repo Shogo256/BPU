@@ -23,12 +23,9 @@ const TIER_C: [&str; 18] = [
 ];
 
 /// (file, function, operation) known to be on the per-item path today, each
-/// with the reason it is allowed to stay for now.
-const EXCEPTIONS: [(&str, &str, &str); 1] = [
-    // OPEN-2: the Newton step changes verdicts at thresholds; undecided
-    // (spec/bpu.md 3.2, spec/open.md OPEN-2).
-    ("tsdetect.rs", "advance", ".sqrt("),
-];
+/// with the reason it is allowed to stay for now. Empty since tsdetect's
+/// square root became two Newton steps (OPEN-2): no workload has one.
+const EXCEPTIONS: [(&str, &str, &str); 0] = [];
 
 /// `src` without `//` comments, string literals untouched (none matter here).
 fn strip_comments(src: &str) -> String {
