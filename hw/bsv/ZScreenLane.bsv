@@ -22,8 +22,13 @@ package ZScreenLane;
 import FIFOF :: *;
 import Vector :: *;
 
-// Rows of one frame: the shape the ρ programs are compiled at.
-typedef 64 Rows;
+// Rows of one frame: the shape the ρ programs are compiled at (hw/build.sh
+// passes ROWS to both).
+`ifndef ROWS
+`define ROWS 64
+`endif
+typedef `ROWS Rows;
+typedef UInt#(TAdd#(TLog#(Rows), 1)) RowCount;
 // Items in one segment at most, as a count's width: 2^21.
 typedef 22 CountBits;
 typedef 32 Bins;
@@ -36,13 +41,14 @@ typedef struct {
    Int#(42) lo;      // an item passes when fx < lo or fx > hi;
    Int#(42) hi;      // |lo|, |hi| <= NO_BOUND = 2^40, which 41 bits do not hold
    Int#(64) mean;    // fixed point, FracBin fraction bits
-   Int#(64) invVar;  // 1/var · 4^k, fixed point, FracBin; 0 while there is no spread
-   UInt#(6) k;       // x and the mean go to the record shifted down by k bits
+   Int#(64) invVar;  // 1/var · 4^k in [1, 4), fixed point, FracBin; 0 while there is no spread
+   Int#(6) k;        // the record scales x − mean by 2^-k, |k| <= 31
 } View deriving (Bits, Eq);
-// The view scales 1/var into [1, 4) by 4^k, k >= 0, and the record reads
-// (x·2^-k − mean·2^-k)² · (1/var)·4^k, the same z², so that a small 1/var
-// keeps its significant bits: at 28 fraction bits 1/var = 6.9e-7 is 185,
-// 0.3% off, and moved items across bins against Rust's f64.
+// The view scales 1/var into [1, 4) by 4^k and the record reads
+// (d·2^-k)² · (1/var)·4^k, the same z², so that 1/var keeps its significant
+// bits however large or small: at 28 fraction bits 1/var = 6.9e-7 is 185,
+// 0.3% off, and 1e12 does not fit at all (hw/rho/bin.rho clips d first, so
+// the scaled value stays within ±8).
 
 typedef struct {
    Int#(33) fx;      // the item's fixed-point image, |fx| <= 2^31
@@ -84,6 +90,13 @@ interface Rho3;          // three input spaces, in the program's port order
    method Int#(64) out;
 endinterface
 
+interface Rho5;          // five input spaces, in the program's port order
+   method Action restart();
+   method Action feed(Int#(64) a, Int#(64) b, Int#(64) c, Int#(64) d, Int#(64) e);
+   method Bool valid;
+   method Int#(64) out;
+endinterface
+
 import "BVI" rho_pass = module mkRhoPass(Rho3);
    default_clock clk(clk, (*unused*) clk_gate);
    default_reset no_reset;
@@ -94,11 +107,11 @@ import "BVI" rho_pass = module mkRhoPass(Rho3);
    schedule (restart, feed, valid, out) CF (restart, feed, valid, out);
 endmodule
 
-import "BVI" rho_bin = module mkRhoBin(Rho3);
+import "BVI" rho_bin = module mkRhoBin(Rho5);
    default_clock clk(clk, (*unused*) clk_gate);
    default_reset no_reset;
    method restart() enable(rst);
-   method feed(in_X, in_MEAN, in_INVVAR) enable(in_valid);
+   method feed(in_X, in_MEAN, in_LIM, in_SCALE, in_INVVAR) enable(in_valid);
    method out_valid valid;
    method out_OUTPUT out;
    schedule (restart, feed, valid, out) CF (restart, feed, valid, out);
@@ -180,7 +193,7 @@ module mkZScreenLane(ZScreenLane);
    Integer fb = valueOf(FracBin);
 
    Rho3 rPass  <- mkRhoPass;
-   Rho3 rBin   <- mkRhoBin;
+   Rho5 rBin   <- mkRhoBin;
    Rho1 rLimbh <- mkRhoLimbh;
    Rho1 rLimbl <- mkRhoLimbl;
    Rho1 rQhh   <- mkRhoQhh;
@@ -202,9 +215,9 @@ module mkZScreenLane(ZScreenLane);
    // feeding and merging each write their own and run in the same clock.
    Reg#(Bool) inFrame <- mkReg(False);
    Reg#(Bool) streaming <- mkReg(False);
-   Reg#(UInt#(8)) sent <- mkReg(0);
-   Reg#(UInt#(8)) realRows <- mkReg(0);
-   Reg#(UInt#(8)) merged <- mkReg(0);
+   Reg#(RowCount) sent <- mkReg(0);
+   Reg#(RowCount) realRows <- mkReg(0);
+   Reg#(RowCount) merged <- mkReg(0);
 
    // Outputs of the ρ circuits, in row order. The latencies differ by at
    // most 4 clocks and the merge takes one row a clock, so 8 is room enough.
@@ -244,7 +257,11 @@ module mkZScreenLane(ZScreenLane);
       end
       Int#(64) fx = toCell(it.fx, fi);
       rPass.feed(fx, toCell(view.lo, fi), toCell(view.hi, fi));
-      rBin.feed(it.x >> view.k, view.mean >> view.k, view.invVar);
+      Int#(64) one = 1 << fb;
+      Int#(64) lim = 8 << fb;
+      Int#(64) scale = view.k >= 0 ? one >> view.k : one << (-view.k);
+      Int#(64) clip = view.k >= 0 ? lim << view.k : lim >> (-view.k);
+      rBin.feed(it.x, view.mean, clip, scale, view.invVar);
       rLimbh.feed(fx);
       rLimbl.feed(fx);
       rQhh.feed(fx);

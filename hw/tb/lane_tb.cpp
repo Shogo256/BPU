@@ -3,7 +3,8 @@
 // script on stdin, and prints each segment's verdicts, M and clock count:
 //   seg LO HI MEAN INVVAR K N    (fixed-point raw values, decimal)
 //   item FX X                    (N lines)
-// Output: "verdicts <bits>", "m <hex, 1025 bits>", "clocks <n>".
+// Output: "verdicts <bits>", "m <hex, 1025 bits>", "clocks <n> held <k>",
+// where held is the most items the lane held at once: put, verdict not out.
 // Between puts the host idles one clock in GAP (argv[1], 0 = never), to
 // show the lane frames only whole frames whatever the host's pace.
 #include "VmkZScreenLane.h"
@@ -42,10 +43,10 @@ int main(int argc, char** argv) {
     while (!m.RDY_start) { tick(); clocks++; }
     setBits(m.start_v.data(), 176, 42, lo); setBits(m.start_v.data(), 134, 42, hi);
     setBits(m.start_v.data(), 70, 64, mean); setBits(m.start_v.data(), 6, 64, iv);
-    setBits(m.start_v.data(), 0, 6, k);
+    setBits(m.start_v.data(), 0, 6, k);   // two's complement in 6 bits
     m.EN_start = 1; tick(); clocks++; m.EN_start = 0;
     std::string verdicts;
-    long put = 0; bool flushed = false;
+    long put = 0, out = 0, held = 0; bool flushed = false;
     for (long t = 0; t < 10000000; t++) {
       m.EN_put = 0; m.EN_flush = 0; m.EN_verdict = 0;
       m.eval();
@@ -57,14 +58,15 @@ int main(int argc, char** argv) {
       } else if (put == n && !flushed && m.RDY_flush) {
         m.EN_flush = 1; flushed = true;
       }
-      if (m.RDY_verdict) { verdicts += m.verdict ? '1' : '0'; m.EN_verdict = 1; }
+      if (m.RDY_verdict) { verdicts += m.verdict ? '1' : '0'; m.EN_verdict = 1; out++; }
+      if (put - out > held) held = put - out;
       m.eval();
       if (flushed && !m.EN_flush && m.RDY_result && !m.RDY_verdict) break;
       tick(); clocks++;
     }
     printf("verdicts %s\nm ", verdicts.c_str());
     for (int i = 32; i >= 0; i--) printf("%08x", m.result[i]);
-    printf("\nclocks %ld\n", clocks);
+    printf("\nclocks %ld held %ld\n", clocks, held);
   }
   m.final();
   return 0;
