@@ -42,8 +42,8 @@ fn zscreen_resident_is_fixed() {
     use core::mem::size_of;
     assert_eq!(size_of::<zscreen::M>(), 320);
     assert_eq!(size_of::<zscreen::Q>(), 24);
-    assert_eq!(size_of::<zscreen::View>(), 32);
-    assert_eq!(resident::<ZScreen>(), 376);
+    assert_eq!(size_of::<zscreen::View>(), 40);
+    assert_eq!(resident::<ZScreen>(), 384);
 }
 
 /// Runs `items` with epoch `e`, simulating lanes: each epoch's items are
@@ -437,4 +437,36 @@ fn epochs<T>(items: &[T], e: usize) -> Vec<(usize, &[T])> {
         at = end;
     }
     out
+}
+
+/// The view's scale k moves no item to another bin: over views of every
+/// size of variance, record's bin is the one d²/var gives unscaled, which is
+/// what record computed before k (spec/open.md DESIGN-8). Powers of two move
+/// no rounding, and an item clipped to ±8·2^k is past the top bound either way.
+#[test]
+fn record_scale_moves_no_bin() {
+    let mut r = Rng(0x5ca1e);
+    let unit = |r: &mut Rng| r.below(1 << 53) as f64 / (1u64 << 53) as f64;
+    for case in 0..300_000 {
+        // variances from 2^-90 to 2^60, and the mean across the input range
+        let var = 2f64.powf(-90.0 + 150.0 * unit(&mut r)) * (1.0 + unit(&mut r));
+        let mean = (unit(&mut r) * 2.0 - 1.0) * 32767.0;
+        let q = zscreen::Q { mean, var, seen: 1 };
+        let view = ZScreen::view(&<ZScreen as Bss>::M::empty(), &q);
+        // items near the mean on the variance's scale, and anywhere in range
+        let x = if case % 2 == 0 {
+            mean + (unit(&mut r) * 2.0 - 1.0) * 10.0 * var.sqrt()
+        } else {
+            (unit(&mut r) * 2.0 - 1.0) * 32767.0
+        };
+        if !(x.abs() < zscreen::LIMIT) {
+            continue;
+        }
+        let item = Sample::new(x).unwrap();
+        let d = x - mean;
+        let z2 = d * d * (1.0 / var);
+        let want = zscreen::BOUNDS.iter().rposition(|&b| z2 >= b).unwrap_or(0);
+        let got = ZScreen::record(&view, &item).hist.iter().position(|&c| c == 1).unwrap();
+        assert_eq!(got, want, "case {case}: var {var:e}, mean {mean}, x {x}, view {view:?}");
+    }
 }

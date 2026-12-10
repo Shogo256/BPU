@@ -139,8 +139,38 @@ pub struct View {
     pub hi: i64,
     /// The EWMA mean, from Q.
     pub mean: f64,
-    /// 1 / the EWMA variance, from Q; 0 while there is no spread yet.
+    /// 1 / the EWMA variance, from Q, times 4^k: in [1, 4) whenever |k| < K_MAX;
+    /// 0 while there is no spread yet.
     pub inv_var: f64,
+    /// The scale of `inv_var`: the record reads (d·2^-k)²·inv_var, the same z²
+    /// as d²/var, so that a fixed-point circuit keeps z²'s significant bits
+    /// however large or small the variance (spec/open.md DESIGN-8).
+    pub k: i8,
+}
+
+/// The largest |k| the view takes: the circuit's 64.28 cells hold 2^±31.
+pub const K_MAX: i32 = 31;
+
+/// 1/var as (1/var · 4^k, k), the first in [1, 4) unless |k| would pass
+/// K_MAX. Each step multiplies by 4 or 1/4, so the scaled value is exact.
+/// Once per epoch, in the view.
+pub fn scale(inv: f64) -> (f64, i8) {
+    let (mut s, mut k) = (inv, 0i32);
+    while s < 1.0 && k < K_MAX {
+        s *= 4.0;
+        k += 1;
+    }
+    while s >= 4.0 && k > -K_MAX {
+        s *= 0.25;
+        k -= 1;
+    }
+    (s, k as i8)
+}
+
+/// 2^e for -1022 <= e <= 1023, built from its exponent bits: exact, and no
+/// tier-C operation on the per-item path (spec/bpu.md 3.2).
+pub fn pow2(e: i32) -> f64 {
+    f64::from_bits(((1023 + e) as u64) << 52)
 }
 
 /// (i/4)², the z² bounds of the histogram bins, built at compile time.
@@ -200,9 +230,9 @@ impl Bss for ZScreen {
 
     // M: s, ss (i128) + n, min, max (8 bytes each) + hist, padded to i128's alignment;
     // Q: mean, var, seen;
-    // View: lo, hi, mean, inv_var.
+    // View: lo, hi, mean, inv_var, and k padded to 8.
     const RESIDENT: usize =
-        round_up(2 * size_of::<i128>() + (3 + BINS) * 8, align_of::<i128>()) + 3 * 8 + 4 * 8;
+        round_up(2 * size_of::<i128>() + (3 + BINS) * 8, align_of::<i128>()) + 3 * 8 + 5 * 8;
 
     // Provisional (OPEN-7): the largest measured E whose verdicts differ from
     // E = 1 on under 0.01% of items, zscreen's declared tolerance, with the
@@ -216,8 +246,8 @@ impl Bss for ZScreen {
     fn view(m: &M, q: &Q) -> View {
         let (lo, hi) = bounds(m);
         let inv = 1.0 / q.var;
-        let inv_var = if q.seen > 0 && q.var > 0.0 && inv.is_finite() { inv } else { 0.0 };
-        View { lo, hi, mean: q.mean, inv_var }
+        let (inv_var, k) = if q.seen > 0 && q.var > 0.0 && inv.is_finite() { scale(inv) } else { (0.0, 0) };
+        View { lo, hi, mean: q.mean, inv_var, k }
     }
 
     fn contribute(_: &View, x: &Sample) -> M {
@@ -231,7 +261,14 @@ impl Bss for ZScreen {
             return M::empty();
         }
         let d = x.x - v.mean;
-        let z2 = d * d * v.inv_var;
+        // (d·2^-k)²·(1/var·4^k): powers of two move no rounding, so z² is d²/var
+        // to the bit. d is clipped to ±8·2^k first, as the circuit does to stay
+        // within its cells: a clipped item has z² >= 64, past the top bound
+        // (31/4)², where its true z² also is, so its bin does not change.
+        let k = v.k as i32;
+        let lim = pow2(3 + k);
+        let ds = d.clamp(-lim, lim) * pow2(-k);
+        let z2 = ds * ds * v.inv_var;
         // the highest i with z² >= (i/4)²
         let bin = BOUNDS.iter().rposition(|&b| z2 >= b).unwrap_or(0);
         let mut m = M::empty();

@@ -177,7 +177,8 @@ mod kernel {
             self.buf("LO")[0] = view.lo as f64;
             self.buf("HI")[0] = view.hi as f64;
             self.buf("MEAN")[0] = view.mean;
-            self.buf("INVVAR")[0] = view.inv_var;
+            // the kernel reads 1/var unscaled; 4^-k is exact
+            self.buf("INVVAR")[0] = view.inv_var * crate::workloads::zscreen::pow2(-2 * view.k as i32);
 
             // SAFETY: one pointer per space in the metadata's order; every
             // non-null one points at a buffer of that space's full size,
