@@ -9,15 +9,20 @@
        INVVAR = 1/var · 4^k, SCALE = 2^-k and LIM = 8 · 2^k; then
        (D · 2^-k)^2 · 1/var · 4^k is z^2. D is clipped to ±LIM first, so the
        scaled value stays within ±8 and cannot overflow; a clipped item has
-       z^2 >= 64, above the top bound (31/4)^2, as its true z^2 is. */
+       z^2 >= 64, above the top bound (31/4)^2, as its true z^2 is.
+
+       One product a flow: each flow is a stage of the circuit, and two
+       64-bit products in one stage held the lane to 26 MHz on an ECP5. */
     X:◯ □ 64 1
     MEAN:◯ □ 64 1
     LIM:◯ □ 64 1
     SCALE:◯ □ 64 1
     INVVAR:◯ □ 64 1
     (X - MEAN) → D
-    (((D ⌈ (0.0 - LIM)) ⌊ LIM) × SCALE) → DS
-    ((DS × DS) × INVVAR) → Z2
+    ((D ⌈ (0.0 - LIM)) ⌊ LIM) → DC
+    (DC × SCALE) → DS
+    (DS × DS) → S2
+    (S2 × INVVAR) → Z2
     ((((((ind (Z2 >= 0.0625)) + (ind (Z2 >= 0.25))) + ((ind (Z2 >= 0.5625)) + (ind (Z2 >= 1.0)))) + (((ind (Z2 >= 1.5625)) + (ind (Z2 >= 2.25))) + ((ind (Z2 >= 3.0625)) + (ind (Z2 >= 4.0))))) + ((((ind (Z2 >= 5.0625)) + (ind (Z2 >= 6.25))) + ((ind (Z2 >= 7.5625)) + (ind (Z2 >= 9.0)))) + (((ind (Z2 >= 10.5625)) + (ind (Z2 >= 12.25))) + ((ind (Z2 >= 14.0625)) + (ind (Z2 >= 16.0)))))) + (((((ind (Z2 >= 18.0625)) + (ind (Z2 >= 20.25))) + ((ind (Z2 >= 22.5625)) + (ind (Z2 >= 25.0)))) + (((ind (Z2 >= 27.5625)) + (ind (Z2 >= 30.25))) + ((ind (Z2 >= 33.0625)) + (ind (Z2 >= 36.0))))) + ((((ind (Z2 >= 39.0625)) + (ind (Z2 >= 42.25))) + ((ind (Z2 >= 45.5625)) + (ind (Z2 >= 49.0)))) + (((ind (Z2 >= 52.5625)) + (ind (Z2 >= 56.25))) + (ind (Z2 >= 60.0625)))))) → BIN
     BIN → =
 }
