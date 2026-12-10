@@ -17,5 +17,12 @@ for p in pass limbh limbl qhh qhl qll bin; do
     || { cat "$out/rho/$p.log"; exit 1; }
   sed "s/^module rho_kernel (/module rho_$p (/" "$out/rho/$p/rho_kernel.sv" > "$out/rho/rho_$p.sv"
 done
-bsc -verilog -aggressive-conditions -D ROWS=$rows -bdir "$out/bsv" -vdir "$out/bsv" -info-dir "$out/bsv" \
-    -u "$here/bsv/ZScreenLane.bsv"
+# The lane's FIFOs follow the circuits' latencies, as rhoc reports them:
+# OUTQ covers their spread, INFLIGHT the rows fed before outputs return.
+lats=$(for p in pass limbh limbl qhh qhl qll bin; do grep -oE 'latency [0-9]+ clocks' "$out/rho/$p.log" | head -1 | grep -oE '[0-9]+'; done | sort -n)
+lo=$(echo "$lats" | head -1); hi=$(echo "$lats" | tail -1)
+pow2() { local n=1; while [ $n -lt "$1" ]; do n=$((n * 2)); done; echo $n; }
+outq=${OUTQ:-$(pow2 $((hi - lo + 4)))}; inflight=${INFLIGHT:-$(pow2 $((hi + 4)))}
+echo "ρ latencies $lo..$hi clocks: OUTQ $outq, INFLIGHT $inflight" >&2
+bsc -verilog -aggressive-conditions -D ROWS=$rows -D OUTQ=$outq -D INFLIGHT=$inflight -bdir "$out/bsv" -vdir "$out/bsv" -info-dir "$out/bsv" \
+    -p "$here/bsv:+" -u "$here/bsv/ZScreenLaneTop.bsv"

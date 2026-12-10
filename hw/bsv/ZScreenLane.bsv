@@ -29,6 +29,16 @@ import Vector :: *;
 `endif
 typedef `ROWS Rows;
 typedef UInt#(TAdd#(TLog#(Rows), 1)) RowCount;
+// Depths that follow the ρ circuits' latencies, which hw/build.sh reads from
+// rhoc and passes in: OUTQ holds the outputs a fast circuit puts out while
+// the slowest catches up (the spread of the latencies, and room to spare);
+// INFLIGHT holds the rows fed before their first outputs come back.
+`ifndef OUTQ
+`define OUTQ 16
+`endif
+`ifndef INFLIGHT
+`define INFLIGHT 32
+`endif
 // Items in one segment at most, as a count's width: 2^21.
 typedef 22 CountBits;
 typedef 32 Bins;
@@ -219,16 +229,19 @@ module mkZScreenLane(ZScreenLane);
    Reg#(RowCount) realRows <- mkReg(0);
    Reg#(RowCount) merged <- mkReg(0);
 
-   // Outputs of the ρ circuits, in row order. The latencies differ by at
-   // most 4 clocks and the merge takes one row a clock, so 8 is room enough.
-   FIFOF#(Int#(64)) qPass  <- mkSizedFIFOF(8);
-   FIFOF#(Int#(64)) qBin   <- mkSizedFIFOF(8);
-   FIFOF#(Int#(64)) qLimbh <- mkSizedFIFOF(8);
-   FIFOF#(Int#(64)) qLimbl <- mkSizedFIFOF(8);
-   FIFOF#(Int#(64)) qQhh   <- mkSizedFIFOF(8);
-   FIFOF#(Int#(64)) qQhl   <- mkSizedFIFOF(8);
-   FIFOF#(Int#(64)) qQll   <- mkSizedFIFOF(8);
-   FIFOF#(Bool) isReal <- mkSizedFIFOF(16);
+   // Outputs of the ρ circuits, in row order. A circuit cannot be held
+   // back, so a full FIFO would lose an output: the depth covers the spread
+   // of the latencies (a fast circuit's outputs wait for the slowest), and
+   // a simulation stops at once if one ever fills (rule overflow below).
+   Integer outq = `OUTQ;
+   FIFOF#(Int#(64)) qPass  <- mkSizedFIFOF(outq);
+   FIFOF#(Int#(64)) qBin   <- mkSizedFIFOF(outq);
+   FIFOF#(Int#(64)) qLimbh <- mkSizedFIFOF(outq);
+   FIFOF#(Int#(64)) qLimbl <- mkSizedFIFOF(outq);
+   FIFOF#(Int#(64)) qQhh   <- mkSizedFIFOF(outq);
+   FIFOF#(Int#(64)) qQhl   <- mkSizedFIFOF(outq);
+   FIFOF#(Int#(64)) qQll   <- mkSizedFIFOF(outq);
+   FIFOF#(Bool) isReal <- mkSizedFIFOF(`INFLIGHT);
    // A frame starts only when this is empty, so a frame's verdicts fit.
    FIFOF#(Bool) verdicts <- mkSizedFIFOF(rows);
 
@@ -270,6 +283,16 @@ module mkZScreenLane(ZScreenLane);
       isReal.enq(r);
       sent <= sent + 1;
       if (sent == fromInteger(rows - 1)) streaming <= False;
+   endrule
+
+   // An output arriving at a full FIFO is lost: stop the simulation rather
+   // than hang or go wrong in silence. Synthesis leaves these out.
+   rule overflow ((rPass.valid && !qPass.notFull) || (rBin.valid && !qBin.notFull)
+                  || (rLimbh.valid && !qLimbh.notFull) || (rLimbl.valid && !qLimbl.notFull)
+                  || (rQhh.valid && !qQhh.notFull) || (rQhl.valid && !qQhl.notFull)
+                  || (rQll.valid && !qQll.notFull) || (streaming && !isReal.notFull));
+      $display("ZScreenLane: a rho output found its FIFO full and was lost (OUTQ %0d, INFLIGHT %0d)", outq, `INFLIGHT);
+      $finish(1);
    endrule
 
    (* fire_when_enabled *) rule capPass  (rPass.valid);  qPass.enq(rPass.out);   endrule

@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Place and route the lane behind its 32-bit ports (mkZScreenLaneTop) on an
+# ECP5-85k, after hw/build.sh, and print the use of the device and the
+# highest clock nextpnr finds. Pins are left unconstrained: the aim is the
+# lane's own timing, not a board. Run inside the dev shell.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+out=${OUT:-$here/build}
+lib=$(dirname "$(readlink -f "$(which bsc)")")/../lib/Verilog
+cd "$out"
+yosys -p "read_verilog -DBSV_NO_INITIAL_BLOCKS $lib/SizedFIFO.v; read_verilog -sv $(ls rho/rho_*.sv | tr '\n' ' '); read_verilog -DBSV_NO_INITIAL_BLOCKS bsv/mkZScreenLane.v bsv/mkZScreenLaneTop.v; synth_ecp5 -top mkZScreenLaneTop -json top.json" > pnr_synth.log 2>&1
+nextpnr-ecp5 --85k --package CABGA381 --json top.json --textcfg top.config --lpf-allow-unconstrained --freq ${FREQ:-50} --seed ${SEED:-1} --timing-allow-fail > pnr.log 2>&1 \
+  || { grep -E "ERROR" pnr.log >&2; exit 1; }
+grep -E "TRELLIS_IO:|DP16KD:|MULT18X18D:|TRELLIS_FF:|TRELLIS_COMB:|Max frequency" pnr.log | tail -6

@@ -6,8 +6,10 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 out=${OUT:-$here/build}
 lib=$(dirname "$(readlink -f "$(which bsc)")")/../lib/Verilog
 cd "$out"
-verilator --cc --exe --build -O2 -j 8 -Wno-fatal -Wno-lint -Wno-style -Wno-MULTIDRIVEN \
-  --top-module mkZScreenLane -y "$lib" -y bsv bsv/mkZScreenLane.v rho/rho_*.sv \
-  "$here/tb/lane_tb.cpp" -o lane_tb -Mdir obj_lane > verilator.log 2>&1 \
-  || { grep -m10 -E "%Error" verilator.log; exit 1; }
-echo "$out/obj_lane/lane_tb"
+# TOP=1: the lane behind its 32-bit ports (bsv/ZScreenLaneTop.bsv)
+if [ "${TOP:-0}" = 1 ]; then top=mkZScreenLaneTop; tb=top_tb; else top=mkZScreenLane; tb=lane_tb; fi
+verilator --cc --exe --build --no-timing -O2 -j 8 -Wno-fatal -Wno-lint -Wno-style -Wno-MULTIDRIVEN \
+  --top-module $top -y "$lib" -y bsv bsv/$top.v rho/rho_*.sv \
+  "$here/tb/$tb.cpp" -o $tb -Mdir obj_$tb > verilator.log 2>&1 \
+  || { grep -m10 -E "%Error" verilator.log >&2; exit 1; }
+echo "$out/obj_$tb/$tb"
