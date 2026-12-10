@@ -1,0 +1,7 @@
+{
+    /* zscreen contribute, one frame of 64 items: the high 16-bit limb of FX.
+       Bluespec adds it into M (spec/open.md DESIGN-8). */
+    FX:◯ □ 64 1
+    (⌊ (FX / 65536.0)) → LIMBH
+    LIMBH → =
+}

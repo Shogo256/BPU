@@ -1,0 +1,8 @@
+{
+    /* zscreen contribute, one frame of 64 items: the product of the high limb with itself.
+       Bluespec adds it into M (spec/open.md DESIGN-8). */
+    FX:◯ □ 64 1
+    (⌊ (FX / 65536.0)) → H
+    (H × H) → QHH
+    QHH → =
+}

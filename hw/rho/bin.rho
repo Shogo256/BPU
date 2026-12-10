@@ -1,0 +1,13 @@
+{
+    /* zscreen record, one frame of 64 items: the histogram bin of the item,
+       the highest i with z^2 >= (i/4)^2, as the count of bounds i = 1..31
+       that z^2 reaches. The bounds are constants, so nothing is stretched.
+       Bluespec skips the record while the view's INVVAR is 0. */
+    X:◯ □ 64 1
+    MEAN:◯ □ 64 1
+    INVVAR:◯ □ 64 1
+    ((X - MEAN) × (X - MEAN)) → D2
+    (D2 × INVVAR) → Z2
+    ((((((ind (Z2 >= 0.0625)) + (ind (Z2 >= 0.25))) + ((ind (Z2 >= 0.5625)) + (ind (Z2 >= 1.0)))) + (((ind (Z2 >= 1.5625)) + (ind (Z2 >= 2.25))) + ((ind (Z2 >= 3.0625)) + (ind (Z2 >= 4.0))))) + ((((ind (Z2 >= 5.0625)) + (ind (Z2 >= 6.25))) + ((ind (Z2 >= 7.5625)) + (ind (Z2 >= 9.0)))) + (((ind (Z2 >= 10.5625)) + (ind (Z2 >= 12.25))) + ((ind (Z2 >= 14.0625)) + (ind (Z2 >= 16.0)))))) + (((((ind (Z2 >= 18.0625)) + (ind (Z2 >= 20.25))) + ((ind (Z2 >= 22.5625)) + (ind (Z2 >= 25.0)))) + (((ind (Z2 >= 27.5625)) + (ind (Z2 >= 30.25))) + ((ind (Z2 >= 33.0625)) + (ind (Z2 >= 36.0))))) + ((((ind (Z2 >= 39.0625)) + (ind (Z2 >= 42.25))) + ((ind (Z2 >= 45.5625)) + (ind (Z2 >= 49.0)))) + (((ind (Z2 >= 52.5625)) + (ind (Z2 >= 56.25))) + (ind (Z2 >= 60.0625)))))) → BIN
+    BIN → =
+}

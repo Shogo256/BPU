@@ -1,0 +1,10 @@
+{
+    /* zscreen decide, one frame of 64 items: the item passes when FX > HI or
+       FX < LO. The view (LO, HI) comes in on every row, so nothing is
+       stretched and the circuit keeps no replay memory (spec/open.md DESIGN-8). */
+    FX:◯ □ 64 1
+    LO:◯ □ 64 1
+    HI:◯ □ 64 1
+    ((ind (FX > HI)) ⌈ (ind (FX < LO))) → PASS
+    PASS → =
+}
