@@ -34,3 +34,7 @@ path = "bench/numerics.rs"
 [[example]]
 name = "bulk"
 path = "bench/bulk.rs"
+
+[[example]]
+name = "qfixed"
+path = "bench/qfixed.rs"
