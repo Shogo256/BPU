@@ -11,8 +11,16 @@ use bpu::{resident, Bss, Engine, Lanes, RustLanes};
 use std::io::{self, BufRead, BufReader, IsTerminal, Write};
 use std::process::ExitCode;
 
-/// Provisional: OPEN-3 decides the default bulk size from measurements.
+/// OPEN-3: a multiple of the ρ kernel's rows, since a short call pads the
+/// rest of the kernel's rows with the unit. It follows the kernel when the
+/// kernel's rows change; the assertion below holds it to them.
 const DEFAULT_BULK: usize = 4096;
+
+#[cfg(feature = "rho")]
+const _: () = assert!(
+    DEFAULT_BULK % bpu::workloads::zscreen_rho::ROWS == 0,
+    "DEFAULT_BULK must be a multiple of the ρ kernel's rows (spec/open.md OPEN-3)"
+);
 
 const USAGE: &str = "\
 usage: bpu run <workload> [FILE] [--epoch E] [--bulk N] [--lanes rust|rho] [--quiet] [--theme mono|green|amber]

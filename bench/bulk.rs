@@ -3,6 +3,7 @@
 //! costs or gains.
 //!
 //!   cargo run --release --example bulk [-- --time]
+//!   cargo run --release --features rho --example bulk -- --breakdown [--only zscreen-rho]
 //!
 //! The driver reads a bulk of lines into one buffer and hands it to the
 //! engine, which cuts it into segments at epoch boundaries and at the
@@ -114,19 +115,19 @@ where
     }
 }
 
-/// The Rust lanes, timing what they are given.
-struct Timed {
-    inner: RustLanes,
+/// Lanes, timing what they are given.
+struct Timed<L> {
+    inner: L,
     spent: std::time::Duration,
 }
 
-impl<S: Bss> Lanes<S> for Timed {
+impl<S: Bss, L: Lanes<S>> Lanes<S> for Timed<L> {
     fn max_rows(&self) -> usize {
-        Lanes::<S>::max_rows(&self.inner)
+        self.inner.max_rows()
     }
     fn segment(&mut self, view: &S::View, items: &[S::Item], verdicts: &mut Vec<Verdict>) -> S::M {
         let t = Instant::now();
-        let m = <RustLanes as Lanes<S>>::segment(&mut self.inner, view, items, verdicts);
+        let m = self.inner.segment(view, items, verdicts);
         self.spent += t.elapsed();
         m
     }
@@ -136,7 +137,7 @@ impl<S: Bss> Lanes<S> for Timed {
 /// parsed items, split into the lanes (contribute, record, decide and their
 /// merges) and the rest (advance, merging into the live M, view). Best of
 /// `runs()` for each part.
-fn breakdown<S: Bss>(name: &str, input: &[u8])
+fn breakdown<S: Bss, L: Lanes<S>>(name: &str, input: &[u8], make: impl Fn() -> L)
 where
     S::Item: TextItem,
 {
@@ -147,7 +148,7 @@ where
         let items: Vec<S::Item> = text.lines().map(|l| S::Item::parse(l).unwrap()).collect();
         parse = parse.min(t.elapsed().as_secs_f64());
         let mut eng = Engine::<S>::new();
-        let mut timed = Timed { inner: RustLanes::default(), spent: Default::default() };
+        let mut timed = Timed { inner: make(), spent: Default::default() };
         let mut v = Vec::with_capacity(4096);
         let t = Instant::now();
         for bulk in items.chunks(4096) {
@@ -203,10 +204,23 @@ fn main() {
     let ag = text(&ag);
     if std::env::args().any(|a| a == "--breakdown") {
         println!("time per part, {N} items, bulk 4096, 1 thread (best of {})", runs());
-        breakdown::<ZScreen>("zscreen", &zs);
-        breakdown::<TsDetect>("tsdetect", &ts);
-        breakdown::<TopK>("topk", &zs);
-        breakdown::<Aggregate>("aggregate", &ag);
+        if only("zscreen") {
+            breakdown::<ZScreen, _>("zscreen", &zs, RustLanes::default);
+        }
+        #[cfg(feature = "rho")]
+        if only("zscreen-rho") {
+            use bpu::workloads::zscreen_rho::ZScreenRho;
+            breakdown::<ZScreen, _>("zscreen-rho", &zs, || ZScreenRho::new().unwrap());
+        }
+        if only("tsdetect") {
+            breakdown::<TsDetect, _>("tsdetect", &ts, RustLanes::default);
+        }
+        if only("topk") {
+            breakdown::<TopK, _>("topk", &zs, RustLanes::default);
+        }
+        if only("aggregate") {
+            breakdown::<Aggregate, _>("aggregate", &ag, RustLanes::default);
+        }
         return;
     }
     if only("zscreen") {
