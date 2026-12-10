@@ -81,6 +81,16 @@ mod kernel {
         pub fn new() -> Result<ZScreenRho, String> {
             // SAFETY: the kernel returns a static NUL-terminated string.
             let md = unsafe { CStr::from_ptr(bpu_zscreen_metadata()) }.to_string_lossy().into_owned();
+            // Lanes may run on threads of their own. A kernel that keeps
+            // scratch between calls is shared by every caller, so it is
+            // refused: rhoc keeps a materialised intermediate too large for
+            // the stack, such as a shifted read that cannot fuse
+            // (spec/open.md DESIGN-5).
+            match value_of(&md, "reentrant") {
+                Some(v) if v.starts_with("true") => {}
+                Some(_) => return Err("kernel is not reentrant: it keeps scratch between calls".into()),
+                None => return Err("metadata: no `reentrant`".into()),
+            }
             let spaces = parse_spaces(&md)?;
             let mut bufs = Vec::new();
             let mut names = Vec::new();

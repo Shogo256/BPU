@@ -56,8 +56,9 @@
 
     /* record: one histogram count per row, in the highest bin whose bound
        z^2 reaches. The bin is ind(z2 >= BOUNDS) - ind(z2 >= NEXT), not a
-       shift of the first term: rhoc 1.3.1 drops a shift along axis 1 of a
-       stretched comparison (the reference interpreter does not). */
+       shift of the first term: a shifted read cannot fuse, so rhoc keeps
+       the [ROWS, 32] comparison as scratch between calls, and the kernel
+       is no longer reentrant (spec/open.md DESIGN-5). */
     ((X - MEAN) × (X - MEAN)) → D2
     ((D2 × INVVAR) ⌊ CAP) → Z2
     ((ind (Z2 >= BOUNDS)) - (ind (Z2 >= NEXT))) → BIN
