@@ -19,6 +19,10 @@ pkgs.mkShell {
     iverilog     # Icarus 13.x: the actual simulator. -g2012 for the SV subset, 4-state
     verilator    # 2-state, compiles to C++. for bulk trace generation once iverilog drags
     yosys        # RTL frontend sby reads through; `sat` alone covers small BMC / equiv
+    nextpnr      # place and route: ECP5 (with trellis) and the other open families. BPU's
+                 # first target is ECP5, so synthesis results reproduce from this shell alone
+    trellis      # ECP5 device database and ecppack (bitstream)
+    openfpgaloader # writes a bitstream to the board
     sby          # SymbiYosys. the attr is `sby`, not `symbiyosys`
     bitwuzla     # bitvector-specialized; beats the generic z3 on RTL proof obligations
     gtkwave      # waveform viewer; used to eyeball VCD while debugging the parser,
