@@ -5,11 +5,18 @@
 //! time.
 //!
 //! rhoc is ρ's compiler, a separate repository's artefact (spec/bpu.md 7):
-//! it is taken from $RHOC, or from PATH.
+//! it is taken from $RHOC, or from PATH, and refused when older than
+//! MIN_RHOC.
 
 use std::env;
 use std::path::PathBuf;
 use std::process::Command;
+
+/// The oldest rhoc this crate builds with. 1.5.0 fixed a shift read past
+/// the kernel's element count, which miscompiled `GE - ▽1 GE` on a
+/// stretched comparison (spec/open.md DESIGN-5). Raise it with the commit
+/// that first needs a later rhoc (`◐` needs 1.6.0).
+const MIN_RHOC: (u32, u32, u32) = (1, 5, 0);
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
@@ -25,6 +32,7 @@ fn main() {
     println!("cargo:rustc-env=BPU_ZSCREEN_ROWS={rows}");
 
     let rhoc = env::var("RHOC").unwrap_or_else(|_| "rhoc".to_string());
+    check_version(&rhoc);
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let lib = out.join("libbpu_zscreen.a");
     let status = Command::new(&rhoc)
@@ -54,4 +62,30 @@ fn main() {
 fn rows_of(text: &str, name: &str) -> Option<usize> {
     let line = text.lines().map(str::trim).find(|l| l.starts_with(&format!("{name}:")))?;
     line.split_whitespace().nth(2)?.parse().ok()
+}
+
+/// Refuse an rhoc older than MIN_RHOC. `rhoc --version` prints
+/// `rhoc MAJOR.MINOR.PATCH`.
+fn check_version(rhoc: &str) {
+    let out = Command::new(rhoc)
+        .arg("--version")
+        .output()
+        .unwrap_or_else(|e| panic!("the `rho` feature needs rhoc ($RHOC or PATH): {rhoc}: {e}"));
+    let text = String::from_utf8_lossy(&out.stdout);
+    let found = parse_version(&text)
+        .unwrap_or_else(|| panic!("{rhoc} --version: expected `rhoc MAJOR.MINOR.PATCH`, got {text:?}"));
+    let (a, b, c) = MIN_RHOC;
+    if found < MIN_RHOC {
+        panic!(
+            "{rhoc} is rhoc {}.{}.{}; the `rho` feature needs rhoc {a}.{b}.{c} or later",
+            found.0, found.1, found.2
+        );
+    }
+}
+
+fn parse_version(text: &str) -> Option<(u32, u32, u32)> {
+    let v = text.trim().strip_prefix("rhoc ")?;
+    let mut parts = v.split('.').map(|p| p.parse::<u32>().ok());
+    let version = (parts.next()??, parts.next()??, parts.next()??);
+    parts.next().is_none().then_some(version)
 }
