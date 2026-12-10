@@ -8,7 +8,12 @@ here=$(cd "$(dirname "$0")" && pwd)
 out=${OUT:-$here/build}
 lib=$(dirname "$(readlink -f "$(which bsc)")")/../lib/Verilog
 cd "$out"
-yosys -p "read_verilog -DBSV_NO_INITIAL_BLOCKS $lib/SizedFIFO.v; read_verilog -sv $(ls rho/rho_*.sv | tr '\n' ' '); read_verilog -DBSV_NO_INITIAL_BLOCKS bsv/mkZScreenLane.v bsv/mkZScreenLaneTop.v; synth_ecp5 -top mkZScreenLaneTop -json top.json" > pnr_synth.log 2>&1
+# Q=1: zscreen's Q alone (mkZScreenQ, its ports 64 bits in and 129 out)
+if [ "${Q:-0}" = 1 ]; then
+  yosys -p "read_verilog -DBSV_NO_INITIAL_BLOCKS bsv/mkZScreenQ.v; synth_ecp5 -top mkZScreenQ -json top.json" > pnr_synth.log 2>&1
+else
+  yosys -p "read_verilog -DBSV_NO_INITIAL_BLOCKS $lib/SizedFIFO.v; read_verilog -sv $(ls rho/rho_*.sv | tr '\n' ' '); read_verilog -DBSV_NO_INITIAL_BLOCKS bsv/mkZScreenLane.v bsv/mkZScreenLaneTop.v; synth_ecp5 -top mkZScreenLaneTop -json top.json" > pnr_synth.log 2>&1
+fi
 nextpnr-ecp5 --85k --package CABGA381 --json top.json --textcfg top.config --lpf-allow-unconstrained --freq ${FREQ:-50} --seed ${SEED:-1} --timing-allow-fail > pnr.log 2>&1 \
   || { grep -E "ERROR" pnr.log >&2; exit 1; }
 grep -E "TRELLIS_IO:|DP16KD:|MULT18X18D:|TRELLIS_FF:|TRELLIS_COMB:|Max frequency" pnr.log | tail -6

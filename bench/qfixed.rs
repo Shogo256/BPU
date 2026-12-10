@@ -3,6 +3,7 @@
 //! Rust's f64 Q: how many items land in another histogram bin.
 //!
 //!   cargo run --release --example qfixed -- FILE... [--frac 16,20,24,28,32]
+//!   cargo run --release --example qfixed -- FILE --trace F PREFIX
 //!
 //! zscreen's verdict reads only the bounds from M, so Q (the EWMA mean and
 //! variance) reaches only `record`, through the view's mean and 1/var. The
@@ -17,6 +18,12 @@
 //!
 //! The f64 side is checked first against the production engine: its
 //! histogram must equal the engine's to the count.
+//!
+//! `--trace F PREFIX` writes the circuit's test instead (hw/bsv/ZScreenQ.bsv,
+//! hw/tb/q_tb.cpp): PREFIX.in holds each item's x at 28 fraction bits
+//! (`x X`) and the points to read Q at (`q`), after each of the first 2,000
+//! items and at every epoch boundary; PREFIX.want holds Q there, as this
+//! mirror computes it at F fraction bits (`q MEAN VAR SEEN`).
 
 use bpu::driver::TextItem;
 use bpu::workloads::zscreen::{self, Sample, ZScreen};
@@ -73,6 +80,10 @@ fn main() {
         .unwrap_or_else(|| vec![16, 20, 24, 28, 32]);
     // --show F: print the first moved items at F fraction bits
     let show: Option<u32> = args.iter().position(|a| a == "--show").map(|i| args[i + 1].parse().unwrap());
+    if let Some(i) = args.iter().position(|a| a == "--trace") {
+        trace(&args[0], args[i + 1].parse().unwrap(), &args[i + 2]);
+        return;
+    }
     let files: Vec<&String> =
         args.iter().enumerate().filter(|(i, a)| !a.starts_with("--") && (*i == 0 || (args[i - 1] != "--frac" && args[i - 1] != "--show"))).map(|(_, a)| a).collect();
     for file in files {
@@ -125,6 +136,35 @@ fn main() {
         let row: Vec<String> = fracs.iter().zip(&misses).map(|(f, m)| format!(".{f}: {m}")).collect();
         println!("{file}: {} items, bins moved by fixed Q  {}", items.len(), row.join("  "));
     }
+}
+
+/// The circuit's test: items in, Q read after the first 2,000 items one by
+/// one and at every epoch boundary, as `advance_fixed` leaves it.
+fn trace(file: &str, f: u32, prefix: &str) {
+    use std::fmt::Write;
+    let text = std::fs::read_to_string(file).unwrap();
+    let items: Vec<Sample> = text.lines().map(|l| Sample::parse(l).unwrap()).collect();
+    let mut bounds = std::collections::HashSet::new();
+    let mut at = 0;
+    for len in epoch_lengths(ZScreen::EPOCH) {
+        if at >= items.len() {
+            break;
+        }
+        at += len;
+        bounds.insert(at.min(items.len()));
+    }
+    let (mut inp, mut want) = (String::new(), String::new());
+    let mut q = QFix { mean: 0, var: 0, seen: 0 };
+    for (i, x) in items.iter().enumerate() {
+        writeln!(inp, "x {}", (x.x * (1u64 << FX) as f64).round() as i128).unwrap();
+        q = advance_fixed(q, x, f);
+        if i < 2000 || bounds.contains(&(i + 1)) {
+            inp.push_str("q\n");
+            writeln!(want, "q {} {} {}", q.mean, q.var, (q.seen > 0) as u8).unwrap();
+        }
+    }
+    std::fs::write(format!("{prefix}.in"), inp).unwrap();
+    std::fs::write(format!("{prefix}.want"), want).unwrap();
 }
 
 /// zscreen's advance, as production computes it (the engine keeps

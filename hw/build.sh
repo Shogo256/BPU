@@ -34,3 +34,6 @@ outq=${OUTQ:-$(pow2 $((hi - lo + 4)))}; inflight=${INFLIGHT:-$(pow2 $((hi + 4)))
 echo "ρ latencies $lo..$hi clocks: OUTQ $outq, INFLIGHT $inflight" >&2
 bsc -verilog -aggressive-conditions -D ROWS=$rows -D OUTQ=$outq -D INFLIGHT=$inflight -bdir "$out/bsv" -vdir "$out/bsv" -info-dir "$out/bsv" \
     -p "$here/bsv:+" -u "$here/bsv/ZScreenLaneTop.bsv"
+# zscreen's Q: registers and a rule, no ρ program (bsv/ZScreenQ.bsv)
+bsc -verilog -aggressive-conditions -bdir "$out/bsv" -vdir "$out/bsv" -info-dir "$out/bsv" \
+    -p "$here/bsv:+" -u "$here/bsv/ZScreenQ.bsv"
