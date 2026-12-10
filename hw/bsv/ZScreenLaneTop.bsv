@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // zscreen's M lane behind 32-bit ports, so that it fits a device's pins:
-// the lane's own ports are 1,352 wires wide (M alone is 1,025 bits). The
+// the lane's own ports are 1,352 wires wide (M alone is 1,026 bits). The
 // host writes the view and each item word by word and reads M back word by
 // word; a verdict comes out one at a time.
 //
@@ -25,7 +25,7 @@ interface ZScreenLaneTop;
    method Action put(Bit#(33) fx);
    method Action flush;
    method ActionValue#(Bool) verdict;
-   // M, 32 bits a word, least significant first (1,025 bits, 33 words);
+   // M, 32 bits a word, least significant first (1,026 bits, 33 words);
    // ready once the segment is flushed and its verdicts are out.
    method Bit#(32) result(UInt#(6) i);
 endinterface

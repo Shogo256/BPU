@@ -42,9 +42,13 @@ typedef UInt#(TAdd#(TLog#(Rows), 1)) RowCount;
 // Items in one segment at most, as a count's width: 2^21.
 typedef 22 CountBits;
 typedef 32 Bins;
-// Fraction bits of the ρ programs' cells: 16 for decide and contribute,
-// 28 for record (16 lost up to 31 bins against Rust's f64; 28 matched).
-typedef 16 FracInt;
+// The ρ programs' cells (hw/build.sh): decide is whole at 42 bits,
+// contribute whole at 34; record keeps 28 fraction bits (16 lost up to 31
+// bins against Rust's f64; 28 matched), at 64 bits for x - mean and at 40
+// for the square of a value within ±8.
+typedef 42 PassW;
+typedef 34 IntW;
+typedef 40 BinBW;      // the record's second half: values within 2^8
 typedef 28 FracBin;
 
 typedef struct {
@@ -65,16 +69,17 @@ typedef struct {
    Int#(64) x;       // the item as read, fixed point, FracBin fraction bits
 } Item deriving (Bits, Eq);
 
-// M of one segment of at most 2^21 items, the limb sums as the ρ kernel
-// keeps them (software widens them to S and SS). With fx = H·2^16 + L,
-// |H| <= 2^15 and 0 <= L < 2^16, each width holds 2^21 terms.
+// M of one segment of at most 2^21 items, as limb sums (software widens
+// them to S and SS). The circuits split fx = H·2^16 + L by truncation
+// toward zero, |H| <= 2^15 and |L| < 2^16, L taking fx's sign; each width
+// holds 2^21 terms.
 typedef struct {
    UInt#(CountBits) n;
    Int#(38) sh;      // Σ H,    |Σ| <= 2^36
-   UInt#(37) sl;     // Σ L,     Σ  <  2^37
+   Int#(38) sl;      // Σ L,    |Σ| <  2^37
    UInt#(52) qhh;    // Σ H·H,   Σ  <= 2^51
    Int#(53) qhl;     // Σ H·L,  |Σ| <  2^52
-   UInt#(53) qll;    // Σ L·L,   Σ  <  2^53
+   UInt#(53) qll;    // Σ L·L,   Σ  <  2^53, L·L < 2^32
    Int#(33) minF;
    Int#(33) maxF;
    Vector#(Bins, UInt#(CountBits)) hist;
@@ -86,28 +91,28 @@ function M mEmpty() =
 
 // ---- the ρ circuits ------------------------------------------------------
 
-interface Rho1;          // one input space
+interface Rho1#(numeric type w);   // one input space, w-bit cells
    method Action restart();
-   method Action feed(Int#(64) a);
+   method Action feed(Int#(w) a);
    method Bool valid;
-   method Int#(64) out;
+   method Int#(w) out;
 endinterface
 
-interface Rho3;          // three input spaces, in the program's port order
+interface Rho3#(numeric type w);   // three input spaces, in the program's port order
    method Action restart();
-   method Action feed(Int#(64) a, Int#(64) b, Int#(64) c);
+   method Action feed(Int#(w) a, Int#(w) b, Int#(w) c);
    method Bool valid;
-   method Int#(64) out;
+   method Int#(w) out;
 endinterface
 
-interface Rho5;          // five input spaces, in the program's port order
+interface Rho2#(numeric type w);   // two input spaces, in the program's port order
    method Action restart();
-   method Action feed(Int#(64) a, Int#(64) b, Int#(64) c, Int#(64) d, Int#(64) e);
+   method Action feed(Int#(w) a, Int#(w) b);
    method Bool valid;
-   method Int#(64) out;
+   method Int#(w) out;
 endinterface
 
-import "BVI" rho_pass = module mkRhoPass(Rho3);
+import "BVI" rho_pass = module mkRhoPass(Rho3#(PassW));
    default_clock clk(clk, (*unused*) clk_gate);
    default_reset no_reset;
    method restart() enable(rst);
@@ -117,37 +122,27 @@ import "BVI" rho_pass = module mkRhoPass(Rho3);
    schedule (restart, feed, valid, out) CF (restart, feed, valid, out);
 endmodule
 
-import "BVI" rho_bin = module mkRhoBin(Rho5);
+import "BVI" rho_bina = module mkRhoBinA(Rho3#(64));
    default_clock clk(clk, (*unused*) clk_gate);
    default_reset no_reset;
    method restart() enable(rst);
-   method feed(in_X, in_MEAN, in_LIM, in_SCALE, in_INVVAR) enable(in_valid);
+   method feed(in_X, in_MEAN, in_LIM) enable(in_valid);
    method out_valid valid;
    method out_OUTPUT out;
    schedule (restart, feed, valid, out) CF (restart, feed, valid, out);
 endmodule
 
-import "BVI" rho_limbh = module mkRhoLimbh(Rho1);
+import "BVI" rho_binb = module mkRhoBinB(Rho2#(BinBW));
    default_clock clk(clk, (*unused*) clk_gate);
    default_reset no_reset;
    method restart() enable(rst);
-   method feed(in_FX) enable(in_valid);
+   method feed(in_DS, in_INVVAR) enable(in_valid);
    method out_valid valid;
    method out_OUTPUT out;
    schedule (restart, feed, valid, out) CF (restart, feed, valid, out);
 endmodule
 
-import "BVI" rho_limbl = module mkRhoLimbl(Rho1);
-   default_clock clk(clk, (*unused*) clk_gate);
-   default_reset no_reset;
-   method restart() enable(rst);
-   method feed(in_FX) enable(in_valid);
-   method out_valid valid;
-   method out_OUTPUT out;
-   schedule (restart, feed, valid, out) CF (restart, feed, valid, out);
-endmodule
-
-import "BVI" rho_qhh = module mkRhoQhh(Rho1);
+import "BVI" rho_limbh = module mkRhoLimbh(Rho1#(IntW));
    default_clock clk(clk, (*unused*) clk_gate);
    default_reset no_reset;
    method restart() enable(rst);
@@ -157,7 +152,7 @@ import "BVI" rho_qhh = module mkRhoQhh(Rho1);
    schedule (restart, feed, valid, out) CF (restart, feed, valid, out);
 endmodule
 
-import "BVI" rho_qhl = module mkRhoQhl(Rho1);
+import "BVI" rho_limbl = module mkRhoLimbl(Rho1#(IntW));
    default_clock clk(clk, (*unused*) clk_gate);
    default_reset no_reset;
    method restart() enable(rst);
@@ -167,7 +162,27 @@ import "BVI" rho_qhl = module mkRhoQhl(Rho1);
    schedule (restart, feed, valid, out) CF (restart, feed, valid, out);
 endmodule
 
-import "BVI" rho_qll = module mkRhoQll(Rho1);
+import "BVI" rho_qhh = module mkRhoQhh(Rho1#(IntW));
+   default_clock clk(clk, (*unused*) clk_gate);
+   default_reset no_reset;
+   method restart() enable(rst);
+   method feed(in_FX) enable(in_valid);
+   method out_valid valid;
+   method out_OUTPUT out;
+   schedule (restart, feed, valid, out) CF (restart, feed, valid, out);
+endmodule
+
+import "BVI" rho_qhl = module mkRhoQhl(Rho1#(IntW));
+   default_clock clk(clk, (*unused*) clk_gate);
+   default_reset no_reset;
+   method restart() enable(rst);
+   method feed(in_FX) enable(in_valid);
+   method out_valid valid;
+   method out_OUTPUT out;
+   schedule (restart, feed, valid, out) CF (restart, feed, valid, out);
+endmodule
+
+import "BVI" rho_qll = module mkRhoQll(Rho1#(IntW));
    default_clock clk(clk, (*unused*) clk_gate);
    default_reset no_reset;
    method restart() enable(rst);
@@ -187,28 +202,19 @@ interface ZScreenLane;
    method M result;
 endinterface
 
-// The fixed-point cell of an integer v, with f fraction bits.
-function Int#(64) toCell(Int#(n) v, Integer f) provisos (Add#(n, a__, 64));
-   Int#(64) w = signExtend(v);
-   return w << f;
-endfunction
-
-// The whole part of a cell, f fraction bits (the cells here are whole).
-function Int#(64) whole(Int#(64) c, Integer f) = c >> f;
-
 (* synthesize *)
 module mkZScreenLane(ZScreenLane);
    Integer rows = valueOf(Rows);
-   Integer fi = valueOf(FracInt);
    Integer fb = valueOf(FracBin);
 
-   Rho3 rPass  <- mkRhoPass;
-   Rho5 rBin   <- mkRhoBin;
-   Rho1 rLimbh <- mkRhoLimbh;
-   Rho1 rLimbl <- mkRhoLimbl;
-   Rho1 rQhh   <- mkRhoQhh;
-   Rho1 rQhl   <- mkRhoQhl;
-   Rho1 rQll   <- mkRhoQll;
+   Rho3#(PassW) rPass <- mkRhoPass;
+   Rho3#(64) rBinA <- mkRhoBinA;
+   Rho2#(BinBW) rBin <- mkRhoBinB;
+   Rho1#(IntW) rLimbh <- mkRhoLimbh;
+   Rho1#(IntW) rLimbl <- mkRhoLimbl;
+   Rho1#(IntW) rQhh   <- mkRhoQhh;
+   Rho1#(IntW) rQhl   <- mkRhoQhl;
+   Rho1#(IntW) rQll   <- mkRhoQll;
 
    Reg#(View) view <- mkRegU;
    Reg#(M) m <- mkReg(mEmpty);
@@ -234,13 +240,13 @@ module mkZScreenLane(ZScreenLane);
    // of the latencies (a fast circuit's outputs wait for the slowest), and
    // a simulation stops at once if one ever fills (rule overflow below).
    Integer outq = `OUTQ;
-   FIFOF#(Int#(64)) qPass  <- mkSizedFIFOF(outq);
-   FIFOF#(Int#(64)) qBin   <- mkSizedFIFOF(outq);
-   FIFOF#(Int#(64)) qLimbh <- mkSizedFIFOF(outq);
-   FIFOF#(Int#(64)) qLimbl <- mkSizedFIFOF(outq);
-   FIFOF#(Int#(64)) qQhh   <- mkSizedFIFOF(outq);
-   FIFOF#(Int#(64)) qQhl   <- mkSizedFIFOF(outq);
-   FIFOF#(Int#(64)) qQll   <- mkSizedFIFOF(outq);
+   FIFOF#(Int#(PassW)) qPass <- mkSizedFIFOF(outq);
+   FIFOF#(Int#(BinBW)) qBin  <- mkSizedFIFOF(outq);
+   FIFOF#(Int#(IntW)) qLimbh <- mkSizedFIFOF(outq);
+   FIFOF#(Int#(IntW)) qLimbl <- mkSizedFIFOF(outq);
+   FIFOF#(Int#(IntW)) qQhh   <- mkSizedFIFOF(outq);
+   FIFOF#(Int#(IntW)) qQhl   <- mkSizedFIFOF(outq);
+   FIFOF#(Int#(IntW)) qQll   <- mkSizedFIFOF(outq);
    FIFOF#(Bool) isReal <- mkSizedFIFOF(`INFLIGHT);
    // A frame starts only when this is empty, so a frame's verdicts fit.
    FIFOF#(Bool) verdicts <- mkSizedFIFOF(rows);
@@ -250,7 +256,7 @@ module mkZScreenLane(ZScreenLane);
    rule startFrame (!inFrame && !verdicts.notEmpty
                     && (waiting >= fromInteger(rows) || (flushing && waiting > 0)));
       UInt#(32) k = min(waiting, fromInteger(rows));
-      rPass.restart; rBin.restart; rLimbh.restart; rLimbl.restart;
+      rPass.restart; rBinA.restart; rBin.restart; rLimbh.restart; rLimbl.restart;
       rQhh.restart; rQhl.restart; rQll.restart;
       realRows <= truncate(k);
       taken <= taken + k;
@@ -268,13 +274,11 @@ module mkZScreenLane(ZScreenLane);
          it = inQ.first;
          inQ.deq;
       end
-      Int#(64) fx = toCell(it.fx, fi);
-      rPass.feed(fx, toCell(view.lo, fi), toCell(view.hi, fi));
-      Int#(64) one = 1 << fb;
+      Int#(IntW) fx = signExtend(it.fx);
+      rPass.feed(signExtend(it.fx), signExtend(view.lo), signExtend(view.hi));
       Int#(64) lim = 8 << fb;
-      Int#(64) scale = view.k >= 0 ? one >> view.k : one << (-view.k);
       Int#(64) clip = view.k >= 0 ? lim << view.k : lim >> (-view.k);
-      rBin.feed(it.x, view.mean, clip, scale, view.invVar);
+      rBinA.feed(it.x, view.mean, clip);
       rLimbh.feed(fx);
       rLimbl.feed(fx);
       rQhh.feed(fx);
@@ -292,6 +296,23 @@ module mkZScreenLane(ZScreenLane);
                   || (rQhh.valid && !qQhh.notFull) || (rQhl.valid && !qQhl.notFull)
                   || (rQll.valid && !qQll.notFull) || (streaming && !isReal.notFull));
       $display("ZScreenLane: a rho output found its FIFO full and was lost (OUTQ %0d, INFLIGHT %0d)", outq, `INFLIGHT);
+      $finish(1);
+   endrule
+
+   // The record's first half feeds the second as its outputs come, scaled
+   // by 2^-k: an arithmetic shift, which floors as the 64.28 product by
+   // 2^-k did. The first half's outputs come on consecutive clocks, so the
+   // second half's frame has no gap; a simulation stops if it ever would.
+   Reg#(RowCount) binFed <- mkReg(0);
+   (* fire_when_enabled *)
+   rule halves (rBinA.valid);
+      Int#(64) dc = rBinA.out;
+      Int#(64) ds = view.k >= 0 ? dc >> view.k : dc << (-view.k);
+      rBin.feed(truncate(ds), truncate(view.invVar));
+      binFed <= binFed == fromInteger(rows - 1) ? 0 : binFed + 1;
+   endrule
+   rule halvesGap (binFed != 0 && !rBinA.valid);
+      $display("ZScreenLane: the record's second half saw a gap inside a frame");
       $finish(1);
    endrule
 
@@ -315,21 +336,21 @@ module mkZScreenLane(ZScreenLane);
       let r = isReal.first; isReal.deq;
       if (r) begin
          M n = m;
-         Int#(33) fx = truncate(whole(h, fi) * 65536 + whole(l, fi));
+         Int#(33) fx = truncate(h * 65536 + l);
          n.n = m.n + 1;
-         n.sh = m.sh + truncate(whole(h, fi));
-         n.sl = m.sl + unpack(truncate(pack(whole(l, fi))));
-         n.qhh = m.qhh + unpack(truncate(pack(whole(hh, fi))));
-         n.qhl = m.qhl + truncate(whole(hl, fi));
-         n.qll = m.qll + unpack(truncate(pack(whole(ll, fi))));
+         n.sh = m.sh + signExtend(h);
+         n.sl = m.sl + signExtend(l);
+         n.qhh = m.qhh + zeroExtend(unpack(pack(hh)[31:0]));
+         n.qhl = m.qhl + signExtend(hl);
+         n.qll = m.qll + zeroExtend(unpack(pack(ll)[31:0]));
          n.minF = min(m.minF, fx);
          n.maxF = max(m.maxF, fx);
          if (view.invVar != 0) begin
-            UInt#(5) bin = unpack(truncate(pack(whole(b, fb))));
+            UInt#(5) bin = unpack(truncate(pack(b >> fb)));
             n.hist[bin] = m.hist[bin] + 1;
          end
          m <= n;
-         verdicts.enq(whole(p, fi) != 0);
+         verdicts.enq(p != 0);
       end
       if (merged == fromInteger(rows - 1)) begin
          merged <= 0;
@@ -343,6 +364,13 @@ module mkZScreenLane(ZScreenLane);
    endrule
 
    method Action start(View v) if (idle);
+      // the record's second half holds 1/var · 4^k below 2^11: every
+      // variance above about 5e-20 (|k| <= 31 leaves it in [1, 4))
+      Int#(64) top = 1 << (valueOf(BinBW) - 1);
+      if (v.invVar >= top) begin
+         $display("ZScreenLane: 1/var · 4^k does not fit the record's %0d-bit cell", valueOf(BinBW));
+         $finish(1);
+      end
       view <= v;
       m <= mEmpty;
    endmethod

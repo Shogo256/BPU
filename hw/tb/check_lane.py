@@ -55,7 +55,9 @@ for i, (lo, hi, mean, iv, items) in enumerate(segs):
     verd, mline, cl = out[3 * i], out[3 * i + 1], out[3 * i + 2]
     got_v = verd.split()[1] if len(verd.split()) > 1 else ""
     v = int(mline.split()[1], 16)
-    n, sh, sl = field(v, 1003, 22, 0), field(v, 965, 38, 1), field(v, 928, 37, 0)
+    # M's layout, from the top: n 22, sh 38, sl 38, qhh 52, qhl 53, qll 53,
+    # min 33, max 33, hist 32 x 22 (hw/bsv/ZScreenLane.bsv)
+    n, sh, sl = field(v, 1004, 22, 0), field(v, 966, 38, 1), field(v, 928, 38, 1)
     qhh, qhl, qll = field(v, 876, 52, 0), field(v, 823, 53, 1), field(v, 770, 53, 0)
     mn, mx = field(v, 737, 33, 1), field(v, 704, 33, 1)
     hist = [field(v, 22 * b, 22, 0) for b in range(32)]

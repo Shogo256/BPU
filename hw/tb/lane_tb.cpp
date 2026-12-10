@@ -3,7 +3,7 @@
 // script on stdin, and prints each segment's verdicts, M and clock count:
 //   seg LO HI MEAN INVVAR K N    (fixed-point raw values, decimal)
 //   item FX X                    (N lines)
-// Output: "verdicts <bits>", "m <hex, 1025 bits>", "clocks <n> held <k>",
+// Output: "verdicts <bits>", "m <hex, 1026 bits>", "clocks <n> held <k>",
 // where held is the most items the lane held at once: put, verdict not out.
 // Between puts the host idles one clock in GAP (argv[1], 0 = never), to
 // show the lane frames only whole frames whatever the host's pace.

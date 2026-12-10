@@ -1,7 +1,8 @@
 {
     /* zscreen decide, one frame of 64 items: the item passes when FX > HI or
        FX < LO. The view (LO, HI) comes in on every row, so nothing is
-       stretched and the circuit keeps no replay memory (spec/open.md DESIGN-8). */
+       stretched and the circuit keeps no replay memory (spec/open.md DESIGN-8).
+       Whole numbers at 42.0: |FX| <= 2^31 and |LO|, |HI| <= NO_BOUND = 2^40. */
     FX:◯ □ 64 1
     LO:◯ □ 64 1
     HI:◯ □ 64 1

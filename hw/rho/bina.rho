@@ -1,0 +1,19 @@
+{
+    /* zscreen record, first half, one frame of 64 items: x - mean, clipped
+       to ±LIM = ±8·2^k. A 64.28 cell, for x and the mean across |x| < 2^15
+       with 28 fraction bits; no product, so it is fast at this width.
+       Bluespec scales the result by 2^-k (an exact shift) into the second
+       half, hw/rho/binb.rho, which squares it in a narrow cell. A clipped
+       item has z^2 >= 64, above the top bound (31/4)^2, as its true z^2 is,
+       and the scaled value stays within ±8 (spec/open.md DESIGN-8).
+       One 64-bit operation a flow: each flow is a stage, and the negation
+       and both comparisons in one flow held the lane to 51.6 MHz. */
+    X:◯ □ 64 1
+    MEAN:◯ □ 64 1
+    LIM:◯ □ 64 1
+    (X - MEAN) → D
+    (0.0 - LIM) → NLIM
+    (D ⌈ NLIM) → DL
+    (DL ⌊ LIM) → DC
+    DC → =
+}

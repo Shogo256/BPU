@@ -1,8 +1,15 @@
 {
     /* zscreen contribute, one frame of 64 items: the product of the low limb with itself.
-       Bluespec adds it into M (spec/open.md DESIGN-8). */
+       Whole numbers at 34.0, a narrow cell for a small, fast product
+       (spec/open.md OPEN-5). The limbs split FX by truncation toward zero:
+       H = FX / 2^16 rounded toward zero, L = FX - H·2^16, so |H| <= 2^15
+       and |L| < 2^16 with L taking FX's sign. S and SS come out the same
+       whatever the split, as H·2^16 + L is FX. Not by residue: at 0
+       fraction bits rhoc's circuit residue truncates before it floors and
+       gives L < 0 for some negative FX (spec/open.md DESIGN-8). Bluespec
+       adds the output into M (spec/open.md DESIGN-8). */
     FX:◯ □ 64 1
-    (⌊ (FX / 65536.0)) → H
+    (FX / 65536.0) → H
     (FX - (H × 65536.0)) → L
     (L × L) → QLL
     QLL → =
