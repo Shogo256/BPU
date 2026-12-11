@@ -78,6 +78,12 @@ pub const L: f64 = 1.0;
 pub const CAP: f64 = 2.0 * H;
 /// Items seen before the detector may alarm.
 pub const WARMUP: u64 = SPAN as u64;
+/// The count tsdetect declares (spec/bpu.md 3.6): its circuit holds M's
+/// count, sums and count in alarm at widths that n < 2^31 fills (31, 63
+/// and 93 bits), and a run stops at the first boundary past the declared
+/// count, at most EPOCH items further, so 2^31 - 1 - EPOCH. A view past it
+/// admits no item, in software as in the circuit (hw/bsv/TsDetect.bsv).
+pub const MAX_N: u64 = (1 << 31) - 1 - <TsDetect as Bss>::EPOCH as u64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct M {
@@ -137,10 +143,13 @@ fn newton(v: f64, y: f64) -> f64 {
     y * (1.5 - 0.5 * t)
 }
 
-/// What the per-item functions read: the alarm state at the last boundary.
+/// What the per-item functions read: the alarm state at the last boundary,
+/// and whether M has passed the declared count (the only thing the view
+/// reads from M).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct View {
     pub alarm: bool,
+    pub over: bool,
 }
 
 const fn round_up(n: usize, align: usize) -> usize {
@@ -157,10 +166,10 @@ impl Bss for TsDetect {
 
     // M: s, ss (i128) + n, in_alarm, padded to i128's alignment;
     // Q: mean, var, up, down, y, seen (8 bytes each) + alarm, padded to 8;
-    // View: alarm.
+    // View: alarm and over.
     const RESIDENT: usize = round_up(2 * size_of::<i128>() + 2 * 8, align_of::<i128>())
         + round_up(6 * 8 + size_of::<bool>(), 8)
-        + size_of::<bool>();
+        + 2 * size_of::<bool>();
 
     // Provisional (OPEN-7): the largest measured E that detects exactly the
     // anomalies E = 1 detects, tsdetect's declared tolerance. The verdict
@@ -172,8 +181,12 @@ impl Bss for TsDetect {
         Q { mean: 0.0, var: 0.0, up: 0.0, down: 0.0, y: 0.0, seen: 0, alarm: false }
     }
 
-    fn view(_: &M, q: &Q) -> View {
-        View { alarm: q.alarm }
+    fn view(m: &M, q: &Q) -> View {
+        View { alarm: q.alarm, over: m.n > MAX_N }
+    }
+
+    fn admits(v: &View) -> bool {
+        !v.over
     }
 
     fn contribute(_: &View, x: &Sample) -> M {

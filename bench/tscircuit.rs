@@ -3,7 +3,7 @@
 //! and the circuit's test.
 //!
 //!   cargo run --release --example tscircuit -- FILE...
-//!   cargo run --release --example tscircuit -- FILE --trace PREFIX
+//!   cargo run --release --example tscircuit -- FILE --trace PREFIX [--limit L]
 //!
 //! For each file, runs tsdetect (f64 Q) and its circuit model
 //! (src/workloads/tsdetect_circuit.rs: Q at 40 fraction bits) and reports
@@ -15,15 +15,18 @@
 //! hw/tb/ts_tb.cpp): PREFIX.sin, one line per item (`i FX X28`), and
 //! PREFIX.swant, what the circuit must put out, from the model:
 //!   verdicts <one 0/1 per item>
+//!   refused <0/1>
 //!   m N S SS IN_ALARM
 //!   q MEAN VAR UP DOWN Y SEEN ALARM
+//! `--limit L` stops the model as the circuit stops when built with
+//! TS_MAX_N = L: at the first boundary whose M has counted more than L.
 
 use bpu::driver::TextItem;
 use bpu::workloads::tsdetect::TsDetect;
 use bpu::workloads::tsdetect_circuit::TsDetectCircuit;
 use bpu::workloads::zscreen::Sample;
 use bpu::workloads::zscreen_circuit::Item;
-use bpu::{Engine, RustLanes, Verdict};
+use bpu::{Bss, Engine, RustLanes, Verdict};
 use std::fmt::Write;
 
 /// Rising edges of the verdicts: detections.
@@ -41,15 +44,43 @@ fn detections(v: &[Verdict]) -> usize {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let trace = args.iter().position(|a| a == "--trace").map(|i| args[i + 1].clone());
-    let files: Vec<&String> =
-        args.iter().enumerate().filter(|(i, a)| !a.starts_with("--") && (*i == 0 || args[i - 1] != "--trace")).map(|(_, a)| a).collect();
+    let limit: Option<u64> = args.iter().position(|a| a == "--limit").map(|i| args[i + 1].parse().unwrap());
+    let files: Vec<&String> = args
+        .iter()
+        .enumerate()
+        .filter(|(i, a)| !a.starts_with("--") && (*i == 0 || !args[i - 1].starts_with("--")))
+        .map(|(_, a)| a)
+        .collect();
     for file in files {
         let text = std::fs::read_to_string(file).unwrap();
         let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
         let items: Vec<Item> = lines.iter().map(|l| Item::parse(l).unwrap()).collect();
+        // the model, stopping where the circuit would: refused once the view
+        // frozen at the last boundary admits no item
         let mut model = Engine::<TsDetectCircuit>::new();
         let mut got = Vec::new();
-        model.run(&mut RustLanes::default(), &items, &mut got).unwrap();
+        let mut refused = false;
+        let mut at = 0;
+        let mut boundaries = std::collections::HashSet::new();
+        for len in bpu::epoch_lengths(TsDetectCircuit::EPOCH) {
+            if at >= items.len() {
+                break;
+            }
+            at += len;
+            boundaries.insert(at);
+        }
+        for (i, x) in items.iter().enumerate() {
+            if refused {
+                break;
+            }
+            got.push(model.step(x).expect("the model refuses only where `refused` is set"));
+            if boundaries.contains(&(i + 1)) {
+                refused = match limit {
+                    Some(l) => model.m().n > l,
+                    None => !TsDetectCircuit::admits(model.view()),
+                };
+            }
+        }
 
         if let Some(prefix) = &trace {
             let mut sin = String::new();
@@ -59,7 +90,8 @@ fn main() {
             let (m, q) = (model.m(), model.q());
             let bits: String = got.iter().map(|v| if *v == Verdict::Pass { '1' } else { '0' }).collect();
             let want = format!(
-                "verdicts {bits}\nm {} {} {} {}\nq {} {} {} {} {} {} {}\n",
+                "verdicts {bits}\nrefused {}\nm {} {} {} {}\nq {} {} {} {} {} {} {}\n",
+                refused as u8,
                 m.n,
                 m.s,
                 m.ss,

@@ -9,8 +9,9 @@
 //! y ≈ 1/√var takes tsdetect's two Newton steps, reseeded from the
 //! variance's bit length by a power of two.
 //!
-//! Everything else is tsdetect's own: M, contribute, record, decide and
-//! the view (the alarm alone). Unlike zscreen's, the verdicts read Q's
+//! Everything else is tsdetect's own: M, contribute, record, decide, the
+//! view (the alarm, and whether M has passed the declared count) and the
+//! declared count. Unlike zscreen's, the verdicts read Q's
 //! alarm, so they belong with the model, not with tsdetect: M equals
 //! tsdetect's exactly; the verdicts, the count in alarm and Q are this
 //! program's, and differ from tsdetect's only as the declaration allows
@@ -83,8 +84,8 @@ impl Bss for TsDetectCircuit {
     type View = tsdetect::View;
 
     // M as tsdetect's (48); Q: five i128 and seen and alarm, padded to 16;
-    // View: the alarm.
-    const RESIDENT: usize = 48 + 6 * 16 + 1;
+    // View: the alarm and over.
+    const RESIDENT: usize = 48 + 6 * 16 + 2;
 
     const EPOCH: usize = tsdetect::TsDetect::EPOCH;
 
@@ -92,8 +93,12 @@ impl Bss for TsDetectCircuit {
         Q::default()
     }
 
-    fn view(_: &M, q: &Q) -> tsdetect::View {
-        tsdetect::View { alarm: q.alarm }
+    fn view(m: &M, q: &Q) -> tsdetect::View {
+        tsdetect::View { alarm: q.alarm, over: m.n > tsdetect::MAX_N }
+    }
+
+    fn admits(v: &tsdetect::View) -> bool {
+        !v.over
     }
 
     fn contribute(_: &tsdetect::View, x: &Item) -> M {

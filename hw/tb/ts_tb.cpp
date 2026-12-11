@@ -6,6 +6,7 @@
 // comes, and calls finish after the last. Output, as zcircuit writes what
 // is expected:
 //   verdicts <one 0/1 per item>
+//   refused <0/1>
 //   m N S SS IN_ALARM
 //   q MEAN VAR UP DOWN Y SEEN ALARM
 // and on stderr the clocks, and each wait of the host before an item
@@ -76,6 +77,8 @@ int main(int argc, char** argv) {
         if (wait > 0) { fprintf(stderr, "wait %zu %ld\n", put, wait); waitTotal += wait; }
         wait = 0;
         put++;
+      } else if (m.refused) {
+        break;
       } else {
         wait++;
       }
@@ -86,11 +89,20 @@ int main(int argc, char** argv) {
     tick(); clocks++;
     m.EN_put = 0; m.EN_verdict = 0; m.EN_finish = 0;
     m.eval();
-    if (finished && m.RDY_m && verdicts.size() == put) break;
+    if ((finished || m.refused) && m.RDY_m && verdicts.size() == put) break;
     if (clocks > 100000000L) { fprintf(stderr, "no end after 1e8 clocks\n"); return 1; }
   }
+  // the verdicts of the items taken before a refusal
+  while (verdicts.size() < put) {
+    m.eval();
+    if (m.RDY_verdict) { m.EN_verdict = 1; verdicts += m.verdict ? '1' : '0'; }
+    tick(); clocks++; m.EN_verdict = 0;
+    if (clocks > 100000000L) return 1;
+  }
   m.eval();
+  while (!m.RDY_m) { tick(); clocks++; m.eval(); if (clocks > 100000000L) return 1; }
   printf("verdicts %s\n", verdicts.c_str());
+  printf("refused %d\n", int(m.refused));
   // TsM: n 31 | s 63 | ss 93 | inAlarm 31
   const uint32_t* w = m.m.data();
   printf("m %s %s %s %s\n", dec(getBits(w, 187, 31, false)).c_str(), dec(getBits(w, 124, 63, true)).c_str(),

@@ -15,6 +15,10 @@
 // programs run idle, area spent for nothing, until tsdetect has a lane of
 // its own. The verdict is the view's alarm, and the count in alarm counts
 // the items put under an alarm: decide and record read nothing else.
+//
+// Past tsdetect's declared count (MAX_N) a boundary's view admits no item:
+// put is never ready again, refused says so, and the M of every item
+// before stays as merged.
 
 package TsDetect;
 
@@ -25,6 +29,11 @@ import TsQ :: *;
 
 `ifndef TS_EPOCH
 `define TS_EPOCH 4
+`endif
+// tsdetect's declared count (tsdetect.rs MAX_N); a test build may lower it
+// (bench/tscircuit.rs --limit L) to reach the refusal in simulation
+`ifndef TS_MAX_N
+`define TS_MAX_N 2147483643
 `endif
 // Items a lane segment takes before it is flushed: its M holds 2^21.
 `ifndef SEG
@@ -44,9 +53,10 @@ interface TsDetect;
    method Action finish;                // the end of the stream
    method TsM m;                        // ready once finished
    method TsQState q;
+   method Bool refused;                 // past the declared count
 endinterface
 
-typedef enum { Init, Run, Roll, Last, Done } Phase deriving (Bits, Eq);
+typedef enum { Init, Run, Roll, Last, Done, Stop, Over } Phase deriving (Bits, Eq);
 
 (* synthesize *)
 module mkTsDetect(TsDetect);
@@ -91,13 +101,25 @@ module mkTsDetect(TsDetect);
    endrule
 
    // a boundary: the view is the alarm of Q, idle once the epoch's last
-   // item is in it; the next epoch is min(n, E) items
+   // item is in it, and whether n has passed the declared count (n is the
+   // items put, which the control counts itself: the lane need not be
+   // drained); the next epoch is min(n, E) items. A view past the count
+   // admits no item: the lane's last segment is merged and the run stops.
    rule boundary (phase == Run && filled == len);
       let s = qq.q;
       viewAlarm <= s.alarm;
       filled <= 0;
       UInt#(16) e = fromInteger(`TS_EPOCH);
       len <= max(1, min(truncate(taken), e));
+      if (taken > fromInteger(`TS_MAX_N)) begin
+         lane.flush;
+         phase <= Stop;
+      end
+   endrule
+
+   rule stopMerge (phase == Stop);
+      mt <= mergeSeg(mt, lane.result);
+      phase <= Over;
    endrule
 
    rule roll (phase == Run && segN == fromInteger(`SEG));
@@ -136,18 +158,20 @@ module mkTsDetect(TsDetect);
       return verdicts.first;
    endmethod
 
-   method Action finish if (phase == Run);
+   // after a full epoch's boundary, as Engine::run builds that view too
+   method Action finish if (phase == Run && filled < len);
       lane.flush;
       phase <= Last;
    endmethod
 
-   method TsM m if (phase == Done);
+   method TsM m if (phase == Done || phase == Over);
       TsM r = mt;
       r.inAlarm = inAlarm;
       return r;
    endmethod
 
    method TsQState q = qq.q;
+   method Bool refused = phase == Over;
 endmodule
 
 endpackage

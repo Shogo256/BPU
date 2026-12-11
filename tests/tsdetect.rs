@@ -38,8 +38,8 @@ fn tsdetect_resident_is_fixed() {
     use core::mem::size_of;
     assert_eq!(size_of::<tsdetect::M>(), 48);
     assert_eq!(size_of::<tsdetect::Q>(), 56);
-    assert_eq!(size_of::<tsdetect::View>(), 1);
-    assert_eq!(resident::<TsDetect>(), 105);
+    assert_eq!(size_of::<tsdetect::View>(), 2);
+    assert_eq!(resident::<TsDetect>(), 106);
 }
 
 /// Lane independence (spec/bpu.md 5.1) for tsdetect: each epoch dealt to
@@ -158,4 +158,17 @@ fn epochs<T>(items: &[T], e: usize) -> Vec<(usize, &[T])> {
         at = end;
     }
     out
+}
+
+/// tsdetect's declared count: the view admits at MAX_N and not past it.
+#[test]
+fn tsdetect_admits_up_to_its_declared_count() {
+    use bpu::Monoid;
+    let q = TsDetect::init_q();
+    let mut m = tsdetect::M::empty();
+    m.n = tsdetect::MAX_N;
+    assert!(TsDetect::admits(&TsDetect::view(&m, &q)));
+    m.n += 1;
+    assert!(!TsDetect::admits(&TsDetect::view(&m, &q)));
+    assert_eq!(tsdetect::MAX_N + TsDetect::EPOCH as u64, (1 << 31) - 1, "n where a run stops fits 31 bits");
 }

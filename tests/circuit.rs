@@ -131,7 +131,7 @@ use bpu::workloads::tsdetect_circuit::TsDetectCircuit;
 
 #[test]
 fn tsdetect_circuit_model_resident_is_fixed() {
-    assert_eq!(resident::<TsDetectCircuit>(), 145);
+    assert_eq!(resident::<TsDetectCircuit>(), 146);
 }
 
 /// contribute reads no Q, so M's sums and count are tsdetect's; the count

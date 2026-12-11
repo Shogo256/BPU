@@ -44,6 +44,7 @@ defs="-D ROWS=$rows -D OUTQ=$outq -D INFLIGHT=$inflight"
 [ -n "${EPOCH:-}" ] && defs="$defs -D EPOCH=$EPOCH"
 [ -n "${EXACT_MAX_N:-}" ] && defs="$defs -D EXACT_MAX_N=$EXACT_MAX_N"
 [ -n "${SEG:-}" ] && defs="$defs -D SEG=$SEG"   # tsdetect's lane segment, lowered for a test
+[ -n "${TS_MAX_N:-}" ] && defs="$defs -D TS_MAX_N=$TS_MAX_N"   # tsdetect's count, lowered for a test
 for top in ZScreenViewTop ZScreenTop TsQTop TsDetectTop; do
   bsc -verilog -aggressive-conditions $defs -bdir "$out/bsv" -vdir "$out/bsv" -info-dir "$out/bsv" \
       -p "$here/bsv:+" -u "$here/bsv/$top.bsv"
