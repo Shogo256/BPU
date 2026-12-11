@@ -3,6 +3,7 @@
 //! Rust's f64 Q: which verdicts and detections move, and how far σ is off.
 //!
 //!   cargo run --release --example tsfixed -- FILE... [--frac 24,28,32,40]
+//!   cargo run --release --example tsfixed -- FILE --trace PREFIX
 //!
 //! tsdetect's verdict reads only the alarm, which Q makes, so here the fixed
 //! point reaches the verdicts themselves (zscreen's Q reached only its
@@ -21,6 +22,13 @@
 //!
 //! The f64 mirror is checked first against the production engine: its
 //! verdicts must equal the engine's.
+//!
+//! `--trace PREFIX` writes the circuit's test at 40 fraction bits
+//! (hw/bsv/TsQ.bsv, hw/tb/tsq_tb.cpp): PREFIX.tin, each item's x at 28
+//! fraction bits (`x X`) and the points to read Q at (`q`: after each of the
+//! first 3,000 items, then every 997th, and at the end); PREFIX.twant, Q
+//! there (`q MEAN VAR UP DOWN Y SEEN ALARM`, raw, seen counted up to SPAN,
+//! all the circuit keeps of it).
 
 use bpu::driver::TextItem;
 use bpu::workloads::tsdetect::{self, TsDetect};
@@ -47,8 +55,10 @@ struct Stats {
     errs: Vec<f64>,
 }
 
+/// a·b at f fraction bits, floored. Within the declared widths the
+/// product fits i128; past them the mirror stops rather than wrap.
 fn mul(a: i128, b: i128, f: u32) -> i128 {
-    (a * b) >> f
+    a.checked_mul(b).expect("a product past i128: the input left the declared widths") >> f
 }
 
 /// One Newton step towards 1/√v (both at f fraction bits), reseeding from
@@ -140,6 +150,10 @@ fn main() {
         .position(|a| a == "--frac")
         .map(|i| args[i + 1].split(',').map(|v| v.parse().unwrap()).collect())
         .unwrap_or_else(|| vec![24, 28, 32, 40]);
+    if let Some(i) = args.iter().position(|a| a == "--trace") {
+        trace(&args[0], &args[i + 1]);
+        return;
+    }
     let files: Vec<&String> =
         args.iter().enumerate().filter(|(i, a)| !a.starts_with("--") && (*i == 0 || args[i - 1] != "--frac")).map(|(_, a)| a).collect();
     for file in files {
@@ -212,4 +226,28 @@ fn main() {
             );
         }
     }
+}
+
+/// The circuit's test, at 40 fraction bits.
+fn trace(file: &str, prefix: &str) {
+    use std::fmt::Write;
+    let f = 40;
+    let text = std::fs::read_to_string(file).unwrap();
+    let items: Vec<Sample> = text.lines().filter(|l| !l.trim().is_empty()).map(|l| Sample::parse(l).unwrap()).collect();
+    let recip: Vec<i128> = (0..tsdetect::SPAN).map(|i| ((1u128 << f) as f64 / (i as f64 + 1.0)).round() as i128).collect();
+    let mut st = Stats::default();
+    let (mut tin, mut twant) = (String::new(), String::new());
+    let mut q = Fix::default();
+    for (i, x) in items.iter().enumerate() {
+        writeln!(tin, "x {}", (x.x * (1u64 << FX) as f64).round() as i128).unwrap();
+        q = advance_fixed(q, x, f, &recip, &mut st);
+        if i < 3000 || i % 997 == 0 || i + 1 == items.len() {
+            tin.push_str("q\n");
+            let seen = q.seen.min(tsdetect::SPAN as u64);
+            writeln!(twant, "q {} {} {} {} {} {} {}", q.mean, q.var, q.up, q.down, q.y, seen, q.alarm as u8).unwrap();
+        }
+    }
+    std::fs::write(format!("{prefix}.tin"), tin).unwrap();
+    std::fs::write(format!("{prefix}.twant"), twant).unwrap();
+    println!("{file}: {} items, {} reseeds", items.len(), st.reseeds);
 }
