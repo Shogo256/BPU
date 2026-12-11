@@ -12,8 +12,11 @@ cd "$out"
 # ZS=1: zscreen end to end (bsv/ZScreen.bsv), fed by `zcircuit --trace`
 # TSQ=1: tsdetect's Q alone (bsv/TsQ.bsv), fed by `tsfixed --trace`
 # TS=1: tsdetect end to end (bsv/TsDetect.bsv), fed by `tscircuit --trace`
+# TOPK=1: topk end to end (bsv/TopK.bsv), fed by `topkcircuit --trace`
 asserts=
 if [ "${Q:-0}" = 1 ]; then top=mkZScreenQ; tb=q_tb;
+elif [ "${TOPK:-0}" = 1 ]; then top=mkTopK; tb=topk_tb   # topk end to end
+  asserts=--no-assert-case
 elif [ "${TS:-0}" = 1 ]; then top=mkTsDetect; tb=ts_tb   # tsdetect end to end
   asserts=--no-assert-case
 elif [ "${TSQ:-0}" = 1 ]; then top=mkTsQ; tb=tsq_tb   # tsdetect's Q

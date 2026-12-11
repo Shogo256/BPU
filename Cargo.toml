@@ -50,3 +50,7 @@ path = "bench/tsfixed.rs"
 [[example]]
 name = "tscircuit"
 path = "bench/tscircuit.rs"
+
+[[example]]
+name = "topkcircuit"
+path = "bench/topkcircuit.rs"

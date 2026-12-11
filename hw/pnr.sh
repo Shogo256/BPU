@@ -13,8 +13,11 @@ cd "$out"
 # ALL=1: zscreen end to end behind its 32-bit ports (mkZScreenTop)
 # TSQ=1: tsdetect's Q behind its 32-bit ports (mkTsQTop)
 # TS=1: tsdetect end to end behind its 32-bit ports (mkTsDetectTop)
+# TOPK=1: topk end to end behind its 32-bit ports (mkTopKTop)
 if [ "${Q:-0}" = 1 ]; then
   yosys -p "read_verilog -DBSV_NO_INITIAL_BLOCKS bsv/mkZScreenQ.v; synth_ecp5 -top mkZScreenQ -json top.json" > pnr_synth.log 2>&1
+elif [ "${TOPK:-0}" = 1 ]; then
+  yosys -p "read_verilog -DBSV_NO_INITIAL_BLOCKS $lib/FIFO2.v; read_verilog -DBSV_NO_INITIAL_BLOCKS bsv/mkTopK.v bsv/mkTopKTop.v; synth_ecp5 -top mkTopKTop -noflatten -json top.json; tee -o topk_stat.txt stat" > pnr_synth.log 2>&1
 elif [ "${TS:-0}" = 1 ]; then
   yosys -p "read_verilog -DBSV_NO_INITIAL_BLOCKS $lib/SizedFIFO.v $lib/FIFO2.v; read_verilog -sv $(ls rho/rho_*.sv | tr '\n' ' '); read_verilog -DBSV_NO_INITIAL_BLOCKS bsv/mkZScreenLane.v bsv/mkTsQ.v bsv/mkTsDetect.v bsv/mkTsDetectTop.v; synth_ecp5 -top mkTsDetectTop -noflatten -json top.json; tee -o ts_stat.txt stat" > pnr_synth.log 2>&1
 elif [ "${TSQ:-0}" = 1 ]; then

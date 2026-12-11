@@ -38,14 +38,15 @@ bsc -verilog -aggressive-conditions -D ROWS=$rows -D OUTQ=$outq -D INFLIGHT=$inf
 # bsv/ZScreenView.bsv), the view also behind 32-bit ports (ZScreenViewTop);
 # and zscreen end to end (bsv/ZScreen.bsv, behind 32-bit ports in ZScreenTop);
 # tsdetect's Q (bsv/TsQ.bsv, behind 32-bit ports in TsQTop), and tsdetect end
-# to end (bsv/TsDetect.bsv, behind 32-bit ports in TsDetectTop). EPOCH and EXACT_MAX_N may be
+# to end (bsv/TsDetect.bsv, behind 32-bit ports in TsDetectTop); topk end to
+# end (bsv/TopK.bsv, behind 32-bit ports in TopKTop). EPOCH and EXACT_MAX_N may be
 # lowered for a test build, to reach many boundaries and the refusal.
 defs="-D ROWS=$rows -D OUTQ=$outq -D INFLIGHT=$inflight"
 [ -n "${EPOCH:-}" ] && defs="$defs -D EPOCH=$EPOCH"
 [ -n "${EXACT_MAX_N:-}" ] && defs="$defs -D EXACT_MAX_N=$EXACT_MAX_N"
 [ -n "${SEG:-}" ] && defs="$defs -D SEG=$SEG"   # tsdetect's lane segment, lowered for a test
 [ -n "${TS_MAX_N:-}" ] && defs="$defs -D TS_MAX_N=$TS_MAX_N"   # tsdetect's count, lowered for a test
-for top in ZScreenViewTop ZScreenTop TsQTop TsDetectTop; do
+for top in ZScreenViewTop ZScreenTop TsQTop TsDetectTop TopKTop; do
   bsc -verilog -aggressive-conditions $defs -bdir "$out/bsv" -vdir "$out/bsv" -info-dir "$out/bsv" \
       -p "$here/bsv:+" -u "$here/bsv/$top.bsv"
 done
