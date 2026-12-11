@@ -123,3 +123,45 @@ fn circuit_model_admits_up_to_zscreens_count() {
     m.n += 1;
     assert!(!ZScreenCircuit::admits(&ZScreenCircuit::view(&m, &q)));
 }
+
+// ---- tsdetect's circuit model (src/workloads/tsdetect_circuit.rs)
+
+use bpu::workloads::tsdetect::TsDetect;
+use bpu::workloads::tsdetect_circuit::TsDetectCircuit;
+
+#[test]
+fn tsdetect_circuit_model_resident_is_fixed() {
+    assert_eq!(resident::<TsDetectCircuit>(), 145);
+}
+
+/// contribute reads no Q, so M's sums and count are tsdetect's; the count
+/// in alarm reads the view, which is Q's, so it is the model's own.
+#[test]
+fn tsdetect_m_but_the_alarm_count_is_tsdetects() {
+    for seed in [4, 5] {
+        let xs = stream(seed, 30_000);
+        let mut a = Engine::<TsDetect>::new();
+        let mut b = Engine::<TsDetectCircuit>::new();
+        for &x in &xs {
+            a.step(&Sample::new(x).unwrap()).unwrap();
+            b.step(&Item::new(x).unwrap()).unwrap();
+        }
+        let (ma, mb) = (a.m(), b.m());
+        assert_eq!((ma.n, ma.s, ma.ss), (mb.n, mb.s, mb.ss), "seed {seed}");
+    }
+}
+
+#[test]
+fn tsdetect_circuit_model_is_independent_of_lanes() {
+    let xs: Vec<Item> = stream(8, 20_000).iter().map(|&x| Item::new(x).unwrap()).collect();
+    let mut one = Engine::<TsDetectCircuit>::new();
+    let want: Vec<Verdict> = xs.iter().map(|x| one.step(x).unwrap()).collect();
+    for rows in [1, 3, 64] {
+        let mut eng = Engine::<TsDetectCircuit>::new();
+        let mut got = Vec::new();
+        eng.run(&mut RustLanes { max_rows: rows }, &xs, &mut got).unwrap();
+        assert_eq!(got, want, "rows {rows}");
+        assert_eq!(eng.m(), one.m(), "rows {rows}");
+        assert_eq!(eng.q(), one.q(), "rows {rows}");
+    }
+}

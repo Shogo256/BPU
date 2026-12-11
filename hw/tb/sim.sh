@@ -11,8 +11,11 @@ cd "$out"
 # VIEW=1: zscreen's view alone (bsv/ZScreenView.bsv), fed the same way
 # ZS=1: zscreen end to end (bsv/ZScreen.bsv), fed by `zcircuit --trace`
 # TSQ=1: tsdetect's Q alone (bsv/TsQ.bsv), fed by `tsfixed --trace`
+# TS=1: tsdetect end to end (bsv/TsDetect.bsv), fed by `tscircuit --trace`
 asserts=
 if [ "${Q:-0}" = 1 ]; then top=mkZScreenQ; tb=q_tb;
+elif [ "${TS:-0}" = 1 ]; then top=mkTsDetect; tb=ts_tb   # tsdetect end to end
+  asserts=--no-assert-case
 elif [ "${TSQ:-0}" = 1 ]; then top=mkTsQ; tb=tsq_tb   # tsdetect's Q
   asserts=--no-assert-case
 elif [ "${ZS:-0}" = 1 ]; then top=mkZScreen; tb=zs_tb   # zscreen end to end
