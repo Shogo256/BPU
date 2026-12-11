@@ -19,6 +19,21 @@ pub enum Verdict {
     Drop,
 }
 
+/// The engine took no further item: the view frozen at the last boundary
+/// does not admit one (`Bss::admits`), as when the stream has passed a count
+/// the workload declares. The verdicts and M of every item before stay as
+/// computed; `absorbed` items were taken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Refused {
+    pub absorbed: usize,
+}
+
+impl core::fmt::Display for Refused {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        write!(f, "after {} items the stream passed what the workload declares; no further item is taken", self.absorbed)
+    }
+}
+
 /// The M part: a commutative monoid (spec/bss.md 2.2).
 ///
 /// `Copy` is the INV-1 mechanism: a type that owns heap memory (`Vec`, `Box`,
@@ -84,6 +99,15 @@ pub trait Bss {
     /// This is where per-epoch work belongs, such as a reciprocal taken once
     /// per epoch instead of a division per item (spec/bpu.md 3.2).
     fn view(m: &Self::M, q: &Self::Q) -> Self::View;
+
+    /// Whether items may be read against this view. A workload declares the
+    /// range it is exact over (spec/bpu.md 3.6: values, σ, count); a view
+    /// built past it admits nothing, and the engine stops there rather than
+    /// give verdicts whose meaning has silently changed. Every view admits
+    /// by default.
+    fn admits(_v: &Self::View) -> bool {
+        true
+    }
 
     /// `contribute : &View -> Item -> M`
     fn contribute(v: &Self::View, item: &Self::Item) -> Self::M;
@@ -221,28 +245,37 @@ impl<S: Bss> Engine<S> {
 
     /// One item (spec/bss.md 2.3): the contribution and the verdict from the
     /// view, the live Q advanced, and a new view every E items.
+    /// Refused, and nothing changes, when the view does not admit the item.
     #[inline]
-    pub fn step(&mut self, item: &S::Item) -> Verdict {
+    pub fn step(&mut self, item: &S::Item) -> Result<Verdict, Refused> {
+        if !S::admits(&self.view) {
+            return Err(Refused { absorbed: self.absorbed });
+        }
         let v = S::decide(&self.view, item);
         self.m = absorb::<S>(self.m, &self.view, item);
         self.q = S::advance(self.q, item, &StepToken(()));
         self.filled += 1;
         self.absorbed += 1;
         self.close_epoch_if_full();
-        v
+        Ok(v)
     }
 
     /// Items `items`, a segment at a time, through `lanes`: the same result
     /// as `step` on each item in turn (the tests hold it to that), with the
     /// per-item functions computed by the lanes. A segment never crosses an
     /// epoch boundary, so every item of it reads the same view, and never
-    /// exceeds `lanes.max_rows()`. Pushes one verdict per item.
-    pub fn run<L: Lanes<S>>(&mut self, lanes: &mut L, items: &[S::Item], verdicts: &mut Vec<Verdict>) {
+    /// exceeds `lanes.max_rows()`. Pushes one verdict per item taken: all of
+    /// them, or, refused at a boundary whose view does not admit, those
+    /// before it.
+    pub fn run<L: Lanes<S>>(&mut self, lanes: &mut L, items: &[S::Item], verdicts: &mut Vec<Verdict>) -> Result<(), Refused> {
         let rows = lanes.max_rows();
         assert!(rows > 0, "lanes must take at least one row");
         let t = StepToken(());
         let mut rest = items;
         while !rest.is_empty() {
+            if !S::admits(&self.view) {
+                return Err(Refused { absorbed: self.absorbed });
+            }
             let k = (self.len - self.filled).min(rows).min(rest.len());
             let (seg, tail) = rest.split_at(k);
             let before = verdicts.len();
@@ -257,6 +290,7 @@ impl<S: Bss> Engine<S> {
             self.close_epoch_if_full();
             rest = tail;
         }
+        Ok(())
     }
 
     /// At a boundary (the current epoch full): freeze the view, and start the

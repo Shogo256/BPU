@@ -28,7 +28,7 @@
 //! also writes the view's test (hw/bsv/ZScreenView.bsv, hw/tb/view_tb.cpp):
 //! PREFIX.vin holds M and Q at every epoch boundary (`v N S SS MEAN VAR
 //! SEEN`), PREFIX.vwant the view the circuit should build from them (`v LO
-//! HI MEAN INVVAR K`, by `view_circuit`). `--view-edges PREFIX` writes the
+//! HI MEAN INVVAR K OVER`, by `view_circuit`). `--view-edges PREFIX` writes the
 //! same at the ends of every declared width instead.
 
 use bpu::driver::TextItem;
@@ -65,7 +65,7 @@ fn view_fixed(q: &QFix, f: u32, circuit: bool) -> zscreen::View {
     let mean = mean28 as f64 / (1u64 << FX) as f64;
     if circuit {
         if q.seen == 0 || q.var == 0 {
-            return zscreen::View { lo: 0, hi: 0, mean, inv_var: 0.0, k: 0 };
+            return zscreen::View { lo: 0, hi: 0, mean, inv_var: 0.0, k: 0, over: false };
         }
         let v = q.var as u128;
         let mut e = f % 2;
@@ -73,18 +73,18 @@ fn view_fixed(q: &QFix, f: u32, circuit: bool) -> zscreen::View {
             e += 2;
         }
         let iv = (1u128 << (e + FX)) / v;
-        return zscreen::View { lo: 0, hi: 0, mean, inv_var: iv as f64 / (1u64 << FX) as f64, k: ((e as i32 - f as i32) / 2) as i8 };
+        return zscreen::View { lo: 0, hi: 0, mean, inv_var: iv as f64 / (1u64 << FX) as f64, k: ((e as i32 - f as i32) / 2) as i8, over: false };
     }
     let var = q.var as f64 / 2f64.powi(f as i32);
     let inv = 1.0 / var;
     let (inv_var, k) = if q.seen > 0 && var > 0.0 && inv.is_finite() { zscreen::scale(inv) } else { (0.0, 0) };
-    zscreen::View { lo: 0, hi: 0, mean, inv_var, k }
+    zscreen::View { lo: 0, hi: 0, mean, inv_var, k, over: false }
 }
 
 fn view_f64(q: &zscreen::Q) -> zscreen::View {
     let inv = 1.0 / q.var;
     let (inv_var, k) = if q.seen > 0 && q.var > 0.0 && inv.is_finite() { zscreen::scale(inv) } else { (0.0, 0) };
-    zscreen::View { lo: 0, hi: 0, mean: q.mean, inv_var, k }
+    zscreen::View { lo: 0, hi: 0, mean: q.mean, inv_var, k, over: false }
 }
 
 fn bin(v: &zscreen::View, x: &Sample) -> Option<usize> {
@@ -119,7 +119,7 @@ fn main() {
         // the production engine's histogram, to check the f64 mirror against
         let mut eng = Engine::<ZScreen>::new();
         let mut v = Vec::new();
-        eng.run(&mut RustLanes::default(), &items, &mut v);
+        eng.run(&mut RustLanes::default(), &items, &mut v).unwrap();
         let want = eng.m().hist;
 
         let mut misses = vec![0usize; fracs.len()];
@@ -214,26 +214,29 @@ const QF: u32 = 40;
 /// zscreen::exact_bounds; the mean at 28 fraction bits by a shift that
 /// floors; 1/var as ⌊2^(e+28)/V⌋, with V the variance at QF fraction bits
 /// and e = QF + 2k the least even e with 2^e >= V, so that 2^e/V is in
-/// [1, 4) and k is zscreen::scale's. (lo, hi, mean, invVar, k).
-fn view_circuit(n: u64, s: i128, ss: i128, q: &QFix) -> (i64, i64, i128, u128, i8) {
-    let (lo, hi) = zscreen::exact_bounds(n, s, ss).expect("n within EXACT_MAX_N");
+/// [1, 4) and k is zscreen::scale's. Past EXACT_MAX_N the view is over,
+/// its bounds ±NO_BOUND, as zscreen::bounds. (lo, hi, mean, invVar, k, over).
+fn view_circuit(n: u64, s: i128, ss: i128, q: &QFix) -> (i64, i64, i128, u128, i8, bool) {
+    let over = n > zscreen::EXACT_MAX_N;
+    let m = zscreen::M { n, s, ss, ..<zscreen::M as bpu::Monoid>::empty() };
+    let (lo, hi) = zscreen::bounds(&m);
     let mean = q.mean >> (QF - FX);
     if q.seen == 0 || q.var == 0 {
-        return (lo, hi, mean, 0, 0);
+        return (lo, hi, mean, 0, 0, over);
     }
     let v = q.var as u128;
     let mut e = 0u32;
     while (1u128 << e) < v {
         e += 2;
     }
-    (lo, hi, mean, (1u128 << (e + FX)) / v, ((e as i32 - QF as i32) / 2) as i8)
+    (lo, hi, mean, (1u128 << (e + FX)) / v, ((e as i32 - QF as i32) / 2) as i8, over)
 }
 
 fn view_line(inp: &mut String, want: &mut String, n: u64, s: i128, ss: i128, q: &QFix) {
     use std::fmt::Write;
     writeln!(inp, "v {n} {s} {ss} {} {} {}", q.mean, q.var, (q.seen > 0) as u8).unwrap();
-    let (lo, hi, mean, iv, k) = view_circuit(n, s, ss, q);
-    writeln!(want, "v {lo} {hi} {mean} {iv} {k}").unwrap();
+    let (lo, hi, mean, iv, k, over) = view_circuit(n, s, ss, q);
+    writeln!(want, "v {lo} {hi} {mean} {iv} {k} {}", over as u8).unwrap();
 }
 
 /// The view's test at the ends of every declared width: PREFIX.vin and
@@ -257,6 +260,10 @@ fn view_edges(prefix: &str) {
         (3, 5, 4, -7),
         (1000, -1, 1, 2),
         (nmax, 0, 0, 0),
+        // past the declared count, as far as a run reaches (EXACT_MAX_N + E)
+        (nmax + 1, top, 0, 0),
+        (nmax / 2 + 1, top, nmax - nmax / 2, -top),
+        (nmax + ZScreen::EPOCH as u64, -top, 0, 0),
     ] {
         let (n, m) = (n as i128, m as i128);
         ms.push(((n + m) as u64, n * a + m * b, n * a * a + m * b * b));

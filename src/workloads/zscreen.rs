@@ -43,8 +43,9 @@ pub const LIMIT: f64 = (1u64 << 15) as f64;
 ///   0 <= n·SS − S² <= n²·2^62,    so T = K²·(n·SS − S²) <= n²·2^66,
 ///   r = ⌊√T⌋ <= n·2^33,           so |S ± r| <= n·2^34.
 /// The binding term is T: n²·2^66 <= 2^127 − 1 holds for n <= ⌊2^30.5⌋.
-/// Beyond it the bounds are computed in f64 over the same exact sums:
-/// still deterministic and lane independent, no longer exact.
+/// zscreen declares it as its count (spec/bpu.md 3.6): the view built past
+/// it admits no item, and the run stops there, in software as in the
+/// circuit (hw/bsv/ZScreenView.bsv). The verdicts before it are exact.
 /// (The proof obligation for proof/: this bound, as a contract.)
 pub const EXACT_MAX_N: u64 = 1_518_500_249;
 /// The bounds while M is empty: past any fixed-point image (|fx| <= 2^31),
@@ -54,7 +55,6 @@ pub const NO_BOUND: i64 = 1 << 40;
 pub const BINS: usize = 32;
 /// Pass threshold in standard deviations, squared.
 pub const K2: i128 = 4 * 4;
-const K2F: f64 = 16.0;
 /// Decay of the running statistics: α = 1/64, a constant, not a division.
 pub const ALPHA: f64 = 1.0 / 64.0;
 const ONE_MINUS_ALPHA: f64 = 1.0 - ALPHA;
@@ -146,6 +146,9 @@ pub struct View {
     /// as d²/var, so that a fixed-point circuit keeps z²'s significant bits
     /// however large or small the variance (spec/open.md DESIGN-8).
     pub k: i8,
+    /// M has passed the declared count EXACT_MAX_N: the view admits no item
+    /// (`Bss::admits`), and its bounds are NO_BOUND's.
+    pub over: bool,
 }
 
 /// The largest |k| the view takes: the circuit's 64.28 cells hold 2^±31.
@@ -207,13 +210,13 @@ pub fn exact_bounds(n: u64, s: i128, ss: i128) -> Option<(i64, i64)> {
     Some((i64::try_from(lo).ok()?, i64::try_from(hi).ok()?))
 }
 
-/// The bounds, exactly where i128 allows and in f64 beyond (deterministic).
+/// The bounds, exact within the declared count; past it (`View::over`) no
+/// item is read against them, and they are NO_BOUND's.
 pub fn bounds(m: &M) -> (i64, i64) {
-    exact_bounds(m.n, m.s, m.ss).unwrap_or_else(|| {
-        let (nf, sf, ssf) = (m.n as f64, m.s as f64, m.ss as f64);
-        let r = (K2F * (nf * ssf - sf * sf)).max(0.0).sqrt();
-        (((sf - r) / nf).ceil() as i64, ((sf + r) / nf).floor() as i64)
-    })
+    if m.n > EXACT_MAX_N {
+        return (-NO_BOUND, NO_BOUND);
+    }
+    exact_bounds(m.n, m.s, m.ss).expect("exact_bounds holds within EXACT_MAX_N for inputs within LIMIT")
 }
 
 const fn round_up(n: usize, align: usize) -> usize {
@@ -230,7 +233,7 @@ impl Bss for ZScreen {
 
     // M: s, ss (i128) + n, min, max (8 bytes each) + hist, padded to i128's alignment;
     // Q: mean, var, seen;
-    // View: lo, hi, mean, inv_var, and k padded to 8.
+    // View: lo, hi, mean, inv_var, and k and over padded to 8.
     const RESIDENT: usize =
         round_up(2 * size_of::<i128>() + (3 + BINS) * 8, align_of::<i128>()) + 3 * 8 + 5 * 8;
 
@@ -247,7 +250,11 @@ impl Bss for ZScreen {
         let (lo, hi) = bounds(m);
         let inv = 1.0 / q.var;
         let (inv_var, k) = if q.seen > 0 && q.var > 0.0 && inv.is_finite() { scale(inv) } else { (0.0, 0) };
-        View { lo, hi, mean: q.mean, inv_var, k }
+        View { lo, hi, mean: q.mean, inv_var, k, over: m.n > EXACT_MAX_N }
+    }
+
+    fn admits(v: &View) -> bool {
+        !v.over
     }
 
     fn contribute(_: &View, x: &Sample) -> M {

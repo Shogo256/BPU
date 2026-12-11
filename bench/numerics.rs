@@ -205,7 +205,7 @@ fn tsdetect_study() {
         let (items, an) = ts_data(scale);
         // the mirror at f64 is the production workload, bit for bit
         let mut eng = Engine::<TsDetect>::with_epoch(1);
-        let prod: Vec<bool> = items.iter().map(|x| eng.step(x) == Verdict::Pass).collect();
+        let prod: Vec<bool> = items.iter().map(|x| eng.step(x).unwrap() == Verdict::Pass).collect();
         // production is two Newton steps (OPEN-2); its mirror must match it.
         // The engine's verdict at E = 1 reads the view frozen after the
         // previous item, so it lags the mirror's by one.
@@ -322,7 +322,7 @@ fn zscreen_study() {
     // the mirror at f64 is the production workload, bit for bit
     let mut eng = Engine::<ZScreen>::with_epoch(1);
     for x in &items {
-        eng.step(x);
+        eng.step(x).unwrap();
     }
     let mut hist = [0u64; zscreen::BINS];
     for &b in &base {

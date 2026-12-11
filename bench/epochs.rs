@@ -39,7 +39,7 @@ const N: usize = 1_000_000;
 
 fn verdicts<S: Bss>(items: &[S::Item], e: usize) -> Vec<bool> {
     let mut eng = Engine::<S>::with_epoch(e);
-    items.iter().map(|x| eng.step(x) == Verdict::Pass).collect()
+    items.iter().map(|x| eng.step(x).unwrap() == Verdict::Pass).collect()
 }
 
 struct Anomaly {

@@ -63,7 +63,7 @@ fn matches_a_sorting_reference_at_e1() {
                     Verdict::Drop
                 }
             };
-            assert_eq!(eng.step(x), want, "case {case}, item {i}");
+            assert_eq!(eng.step(x).unwrap(), want, "case {case}, item {i}");
             seen.push(x.fx);
         }
         seen.sort_unstable_by(|a, b| b.cmp(a));
@@ -106,7 +106,7 @@ fn result_is_independent_of_lanes() {
         let items = stream(&mut r, n);
         let e = [1, 5, 64, 1024][case as usize % 4];
         let mut eng = Engine::<TopK>::with_epoch(e);
-        let seq: Vec<Verdict> = items.iter().map(|x| eng.step(x)).collect();
+        let seq: Vec<Verdict> = items.iter().map(|x| eng.step(x).unwrap()).collect();
 
         let mut m = topk::M::empty();
         let mut view = init_view::<TopK>();
@@ -148,12 +148,12 @@ fn a_frozen_kth_only_adds_candidates() {
         let n = 1 + r.below(20_000) as usize;
         let items = stream(&mut r, n);
         let mut one = Engine::<TopK>::with_epoch(1);
-        let base: Vec<Verdict> = items.iter().map(|x| one.step(x)).collect();
+        let base: Vec<Verdict> = items.iter().map(|x| one.step(x).unwrap()).collect();
         for e in [2, 7, 64, 1024, 16384] {
             let mut eng = Engine::<TopK>::with_epoch(e);
             let mut lanes = RustLanes::default();
             let mut v = Vec::new();
-            eng.run(&mut lanes, &items, &mut v);
+            eng.run(&mut lanes, &items, &mut v).unwrap();
             for (i, (a, b)) in base.iter().zip(&v).enumerate() {
                 assert!(
                     !(*a == Verdict::Pass && *b == Verdict::Drop),

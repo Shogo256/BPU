@@ -19,8 +19,10 @@
 //
 // Declared: n <= EXACT_MAX_N = 1,518,500,249, the count up to which
 // exact_bounds is exact in i128 (zscreen.rs); with |fx| <= 2^31, then
-// |S| < 2^62 and SS < 2^93. Past it Rust takes f64 bounds, which this
-// circuit does not; the simulation stops there.
+// |S| < 2^62 and SS < 2^93. Past it the view is over, as Rust's: its bounds
+// are ±NO_BOUND and it admits no item, so the run stops at that boundary
+// (Bss::admits). The run stops at the first boundary past it, so n there is
+// at most EXACT_MAX_N + E, which N, S and SS still hold.
 
 package ZScreenView;
 
@@ -37,6 +39,7 @@ Integer noBound = 1099511627776;   // 2^40
 interface ZScreenView;
   method Action start(N n, S s, SS ss, QState q);
   method View view;                // ready once start's view is done
+  method Bool over;                // with it: n past EXACT_MAX_N, admit no item
 endinterface
 
 typedef enum { Idle, Mul, Sqrt, Div, Done } BPhase deriving (Bits, Eq);
@@ -68,6 +71,7 @@ module mkZScreenView(ZScreenView);
   Reg#(UInt#(32)) remLo <- mkReg(0);
   Reg#(Int#(42)) lo <- mkReg(0);
   Reg#(Int#(42)) hi <- mkReg(0);
+  Reg#(Bool) isOver <- mkReg(False);
 
   // ---- 1/var
   Reg#(IPhase) ip <- mkReg(Idle);
@@ -184,10 +188,6 @@ module mkZScreenView(ZScreenView);
   endrule
 
   method Action start(N n0, S s0, SS ss0, QState q) if ((bp == Idle || bp == Done) && (ip == Idle || ip == Done));
-    if (n0 > fromInteger(exactMaxN)) begin
-      $display("ZScreenView: n past EXACT_MAX_N, where Rust takes f64 bounds");
-      $finish(1);
-    end
     n <= n0;
     s <= s0;
     mc1 <= zeroExtend(ss0);
@@ -197,7 +197,9 @@ module mkZScreenView(ZScreenView);
     mc2 <= zeroExtend(absS);
     acc2 <= 0;
     bi <= 0;
-    if (n0 == 0) begin
+    Bool past = n0 > fromInteger(exactMaxN);
+    isOver <= past;
+    if (n0 == 0 || past) begin
       lo <= -fromInteger(noBound);
       hi <= fromInteger(noBound);
       bp <= Done;
@@ -217,6 +219,10 @@ module mkZScreenView(ZScreenView);
     Int#(8) k = (ek - 40) >> 1;
     Int#(64) iv = unpack(zeroExtend(pack(iq)));
     return View { lo: lo, hi: hi, mean: mean, invVar: iv, k: none ? 0 : truncate(k) };
+  endmethod
+
+  method Bool over if (bp == Done && ip == Done);
+    return isOver;
   endmethod
 endmodule
 

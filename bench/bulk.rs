@@ -153,7 +153,7 @@ where
         let t = Instant::now();
         for bulk in items.chunks(4096) {
             v.clear();
-            eng.run(&mut timed, bulk, &mut v);
+            eng.run(&mut timed, bulk, &mut v).unwrap();
         }
         engine = engine.min(t.elapsed().as_secs_f64());
         lanes = lanes.min(timed.spent.as_secs_f64());

@@ -57,7 +57,7 @@ fn matches_a_per_key_reference_at_any_e() {
         for e in [1, 37, 4096] {
             let mut eng = Engine::<Aggregate>::with_epoch(e);
             let mut v = Vec::new();
-            eng.run(&mut RustLanes { max_rows: 1 + r.below(5000) as usize }, &items, &mut v);
+            eng.run(&mut RustLanes { max_rows: 1 + r.below(5000) as usize }, &items, &mut v).unwrap();
             assert!(v.iter().all(|&v| v == Verdict::Drop), "case {case}, E {e}");
             for (k, (st, w)) in eng.m().keys.iter().zip(&want).enumerate() {
                 assert_eq!((st.n, st.s, st.ss, st.min, st.max), *w, "case {case}, E {e}, key {k}");
@@ -77,7 +77,7 @@ fn m_is_independent_of_lanes() {
         let e = [1, 64, 4096][case as usize % 3];
         let mut eng = Engine::<Aggregate>::with_epoch(e);
         for x in &items {
-            eng.step(x);
+            eng.step(x).unwrap();
         }
         let mut m = aggregate::M::empty();
         for (_, epoch) in epochs(&items, e) {
@@ -120,7 +120,7 @@ fn refuses_keys_outside_the_domain() {
 fn finalize_reports_each_key_seen() {
     let mut eng = Engine::<Aggregate>::new();
     for (k, x) in [(3, 1.5), (3, 2.5), (0, -1.0), (3, 2.0)] {
-        eng.step(&Keyed { key: k, value: Sample::new(x).unwrap() });
+        eng.step(&Keyed { key: k, value: Sample::new(x).unwrap() }).unwrap();
     }
     let mut out = Vec::new();
     Aggregate::finalize(eng.m(), eng.q(), &mut out).unwrap();

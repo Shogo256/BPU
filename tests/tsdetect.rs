@@ -55,7 +55,7 @@ fn result_is_independent_of_lanes() {
         let e = [1, 3, 64, 1024][case as usize % 4];
 
         let mut eng = Engine::<TsDetect>::with_epoch(e);
-        let seq: Vec<Verdict> = items.iter().map(|x| eng.step(x)).collect();
+        let seq: Vec<Verdict> = items.iter().map(|x| eng.step(x).unwrap()).collect();
 
         let (mut m, mut q) = (tsdetect::M::empty(), TsDetect::init_q());
         let mut view = init_view::<TsDetect>();
@@ -98,14 +98,14 @@ fn segments_are_steps() {
         let items = signal(&mut r, n, &[n / 3, 2 * n / 3], 100, -2.5);
         let e = 1 + r.below(2000) as usize;
         let mut one = Engine::<TsDetect>::with_epoch(e);
-        let want: Vec<Verdict> = items.iter().map(|x| one.step(x)).collect();
+        let want: Vec<Verdict> = items.iter().map(|x| one.step(x).unwrap()).collect();
         let mut eng = Engine::<TsDetect>::with_epoch(e);
         let mut lanes = RustLanes { max_rows: 1 + r.below(3000) as usize };
         let mut got = Vec::new();
         let mut rest = &items[..];
         while !rest.is_empty() {
             let k = 1 + r.below(rest.len() as u64) as usize;
-            eng.run(&mut lanes, &rest[..k], &mut got);
+            eng.run(&mut lanes, &rest[..k], &mut got).unwrap();
             rest = &rest[k..];
         }
         assert_eq!(got, want, "case {case}");
@@ -126,7 +126,7 @@ fn detects_level_shifts_at_e1() {
         // σ of the noise is about 0.58: 2.0 is about 3.5σ
         let items = signal(&mut r, 15_000, &at, len, shift);
         let mut eng = Engine::<TsDetect>::with_epoch(1);
-        let v: Vec<bool> = items.iter().map(|x| eng.step(x) == Verdict::Pass).collect();
+        let v: Vec<bool> = items.iter().map(|x| eng.step(x).unwrap() == Verdict::Pass).collect();
         for &a in &at {
             let onset = (a..a + len).find(|&i| v[i]).unwrap_or_else(|| panic!("shift {shift} at {a} missed"));
             assert!(onset - a <= 8, "shift {shift} at {a}: onset {} items late", onset - a);

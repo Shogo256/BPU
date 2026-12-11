@@ -77,14 +77,19 @@ where
         debug_assert!(buf.capacity() == bulk, "the bulk buffer must not grow");
         counts.bulks += 1;
         verdicts.clear();
-        engine.run(lanes, &buf, &mut verdicts);
+        let taken = engine.run(lanes, &buf, &mut verdicts);
         debug_assert!(verdicts.capacity() == bulk, "the verdict buffer must not grow");
+        // the items before a refusal keep their verdicts, and are written
         for (item, v) in buf.iter().zip(&verdicts) {
             counts.items += 1;
             if *v == Verdict::Pass {
                 counts.passed += 1;
                 item.write(out).map_err(|e| e.to_string())?;
             }
+        }
+        if let Err(r) = taken {
+            out.flush().map_err(|e| e.to_string())?;
+            return Err(r.to_string());
         }
     }
     out.flush().map_err(|e| e.to_string())?;

@@ -91,7 +91,7 @@ fn result_is_independent_of_lanes() {
         let e = [1, 2, 7, 64, 1024, 4096][case as usize % 6];
 
         let mut eng = Engine::<ZScreen>::with_epoch(e);
-        let seq: Vec<Verdict> = items.iter().map(|x| eng.step(x)).collect();
+        let seq: Vec<Verdict> = items.iter().map(|x| eng.step(x).unwrap()).collect();
 
         let (par, m, q) = run_in_lanes(&items, e, &mut r);
         assert_eq!(par, seq, "case {case}: verdicts, E = {e}");
@@ -209,7 +209,7 @@ impl Bss for Probe {
 fn every_per_item_read_is_the_epoch_view() {
     let mut eng = Engine::<Probe>::new();
     for i in 0..105u64 {
-        assert_eq!(eng.step(&i), Verdict::Pass, "item {i}");
+        assert_eq!(eng.step(&i).unwrap(), Verdict::Pass, "item {i}");
     }
     // the live state is exact; the view stops at the last boundary, after
     // 1, 2, 4, 8, 16, 26, ..., 96 items
@@ -240,8 +240,8 @@ fn view_is_a_pure_function_of_m_and_q() {
         boundaries.insert(at);
     }
     for (i, x) in items.iter().enumerate() {
-        a.step(x);
-        b.step(x);
+        a.step(x).unwrap();
+        b.step(x).unwrap();
         if boundaries.contains(&(i + 1)) {
             let again = ZScreen::view(a.m(), a.q());
             assert_eq!(*a.view(), again, "boundary after item {i}");
@@ -260,7 +260,7 @@ fn first_epoch_reads_init() {
     for e in [1, 64, 4096] {
         let mut eng = Engine::<ZScreen>::with_epoch(e);
         assert_eq!(*eng.view(), init_view::<ZScreen>());
-        assert_eq!(eng.step(&items[0]), Verdict::Drop);
+        assert_eq!(eng.step(&items[0]).unwrap(), Verdict::Drop);
         assert_eq!(*eng.view(), ZScreen::view(eng.m(), eng.q()), "E {e}: no boundary after item 0");
         assert_ne!(*eng.view(), init_view::<ZScreen>());
     }
@@ -276,6 +276,96 @@ fn bad_input_names_its_line() {
             .unwrap_err();
         assert!(e.contains("not finite") || e.contains("out of range"), "{bad}: {e}");
     }
+}
+
+/// A workload that declares a count: its view admits items while M has
+/// counted fewer than CAP. Odd items pass.
+struct Capped;
+const CAP: u64 = 20;
+
+impl Bss for Capped {
+    type Item = f64;
+    type M = Count;
+    type Q = ();
+    /// M's count as frozen
+    type View = u64;
+    const RESIDENT: usize = 16;
+    const EPOCH: usize = 4;
+    fn init_q() {}
+    fn view(m: &Count, _: &()) -> u64 {
+        m.0
+    }
+    fn admits(v: &u64) -> bool {
+        *v < CAP
+    }
+    fn contribute(_: &u64, _: &f64) -> Count {
+        Count(1)
+    }
+    fn record(_: &u64, _: &f64) -> Count {
+        Count(0)
+    }
+    fn decide(_: &u64, i: &f64) -> Verdict {
+        if *i as u64 % 2 == 1 {
+            Verdict::Pass
+        } else {
+            Verdict::Drop
+        }
+    }
+    fn advance(_: (), _: &f64, _: &StepToken) {}
+}
+
+/// Past its declared count a run stops at the boundary whose view does not
+/// admit, the same item in `step`, in lanes of any width and in the driver:
+/// everything before keeps its verdict and M, nothing after is taken.
+/// Boundaries fall after 1, 2, 4, 8, 12, 16, 20 items: the view after 20
+/// refuses item 20 (0-based).
+#[test]
+fn a_run_stops_where_the_view_does_not_admit() {
+    let items: Vec<f64> = (0..50).map(|i| i as f64).collect();
+    let mut eng = Engine::<Capped>::new();
+    for i in 0..CAP {
+        assert_eq!(eng.step(&(i as f64)), Ok(if i % 2 == 1 { Verdict::Pass } else { Verdict::Drop }));
+    }
+    assert_eq!(eng.step(&(CAP as f64)), Err(bpu::Refused { absorbed: CAP as usize }));
+    assert_eq!(eng.step(&(CAP as f64)), Err(bpu::Refused { absorbed: CAP as usize }), "refused again, nothing taken");
+    assert_eq!(eng.m().0, CAP);
+    for rows in [1, 3, 4, 7, 64] {
+        let mut eng = Engine::<Capped>::new();
+        let mut v = Vec::new();
+        let r = eng.run(&mut RustLanes { max_rows: rows }, &items, &mut v);
+        assert_eq!(r, Err(bpu::Refused { absorbed: CAP as usize }), "rows {rows}");
+        assert_eq!(v.len(), CAP as usize, "rows {rows}: one verdict per item taken");
+        assert_eq!(eng.m().0, CAP);
+    }
+    for bulk in [1, 5, 20, 21, 1000] {
+        let text: String = items.iter().map(|i| format!("{i}\n")).collect();
+        let mut out = Vec::new();
+        let e = driver::run(&mut Engine::<Capped>::new(), &mut RustLanes::default(), text.as_bytes(), &mut out, bulk)
+            .unwrap_err();
+        assert!(e.contains("after 20 items"), "bulk {bulk}: {e}");
+        let want: String = (0..CAP).filter(|i| i % 2 == 1).map(|i| format!("{i}\n")).collect();
+        assert_eq!(String::from_utf8(out).unwrap(), want, "bulk {bulk}: the items before pass as decided");
+    }
+}
+
+/// zscreen's declared count: the view admits at EXACT_MAX_N and not past
+/// it, where its bounds are NO_BOUND's and exact_bounds is not called.
+#[test]
+fn zscreen_admits_up_to_its_declared_count() {
+    use zscreen::{EXACT_MAX_N, NO_BOUND};
+    let top = 1i128 << 31;
+    let q = ZScreen::init_q();
+    let at = |n: u64| {
+        let n2 = n as i128;
+        zscreen::M { n, s: 0, ss: n2 * top * top, ..zscreen::M::empty() }
+    };
+    let v = ZScreen::view(&at(EXACT_MAX_N), &q);
+    assert!(!v.over && ZScreen::admits(&v));
+    let v = ZScreen::view(&at(EXACT_MAX_N + 1), &q);
+    assert!(v.over && !ZScreen::admits(&v));
+    assert_eq!((v.lo, v.hi), (-NO_BOUND, NO_BOUND));
+    let v = ZScreen::view(&at(u64::MAX / 2), &q);
+    assert!(v.over && !ZScreen::admits(&v));
 }
 
 /// The decision as first written: (n·fx − S)² > K²·(n·SS − S²), in i128.
@@ -350,7 +440,7 @@ fn segments_are_steps() {
         let rows = 1 + r.below(5000) as usize;
 
         let mut one = Engine::<ZScreen>::with_epoch(e);
-        let want: Vec<Verdict> = items.iter().map(|x| one.step(x)).collect();
+        let want: Vec<Verdict> = items.iter().map(|x| one.step(x).unwrap()).collect();
 
         let mut eng = Engine::<ZScreen>::with_epoch(e);
         let mut lanes = RustLanes { max_rows: rows };
@@ -358,7 +448,7 @@ fn segments_are_steps() {
         let mut rest = &items[..];
         while !rest.is_empty() {
             let k = 1 + r.below(rest.len() as u64) as usize;
-            eng.run(&mut lanes, &rest[..k], &mut got);
+            eng.run(&mut lanes, &rest[..k], &mut got).unwrap();
             rest = &rest[k..];
         }
         assert_eq!(got, want, "case {case}: E {e}, rows {rows}");
@@ -405,7 +495,7 @@ fn padding_with_the_unit_changes_nothing() {
     let view = {
         let mut eng = Engine::<ZScreen>::with_epoch(500);
         for x in stream(5, 1000) {
-            eng.step(&x);
+            eng.step(&x).unwrap();
         }
         *eng.view()
     };

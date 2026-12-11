@@ -2,7 +2,7 @@
 // Drives mkZScreenView through Verilator from a script on stdin, as
 // `qfixed --trace` or `qfixed --view-edges` writes it:
 //   v N S SS MEAN VAR SEEN    M (count, Σ fx, Σ fx²) and Q (raw, decimal)
-// Output, for each: "v LO HI MEAN INVVAR K" (decimal, raw fixed point), and
+// Output, for each: "v LO HI MEAN INVVAR K OVER" (decimal, raw fixed point), and
 // on stderr the most clocks one view took.
 #include "VmkZScreenView.h"
 #include "verilated.h"
@@ -74,8 +74,9 @@ int main(int argc, char** argv) {
     }
     if (c > most) most = c;
     const uint32_t* w = m.view.data();
-    printf("v %s %s %s %s %s\n", dec(getBits(w, 176, 42, true)).c_str(), dec(getBits(w, 134, 42, true)).c_str(),
-           dec(getBits(w, 70, 64, true)).c_str(), dec(getBits(w, 6, 64, true)).c_str(), dec(getBits(w, 0, 6, true)).c_str());
+    printf("v %s %s %s %s %s %d\n", dec(getBits(w, 176, 42, true)).c_str(), dec(getBits(w, 134, 42, true)).c_str(),
+           dec(getBits(w, 70, 64, true)).c_str(), dec(getBits(w, 6, 64, true)).c_str(), dec(getBits(w, 0, 6, true)).c_str(),
+           int(m.over));
   }
   fprintf(stderr, "clocks %ld\n", most);
   return 0;

@@ -43,13 +43,13 @@ fn views(r: &mut Rng) -> Vec<View> {
     let mut out = vec![bpu::init_view::<ZScreen>()];
     let mut eng = Engine::<ZScreen>::with_epoch(97);
     for x in stream(r, 5000) {
-        eng.step(&x);
+        eng.step(&x).unwrap();
         out.push(*eng.view());
     }
     out.dedup();
     let mut flat = Engine::<ZScreen>::with_epoch(10);
     for _ in 0..20 {
-        flat.step(&Sample::new(1.5).unwrap());
+        flat.step(&Sample::new(1.5).unwrap()).unwrap();
     }
     out.push(*flat.view());
     out
@@ -117,14 +117,14 @@ fn rho_run_is_sequential_run() {
         let e = [1, 7, 100, ROWS - 1, ROWS, ROWS + 1, 3 * ROWS + 5][case as usize % 7];
 
         let mut one = Engine::<ZScreen>::with_epoch(e);
-        let want: Vec<Verdict> = items.iter().map(|x| one.step(x)).collect();
+        let want: Vec<Verdict> = items.iter().map(|x| one.step(x).unwrap()).collect();
 
         let mut eng = Engine::<ZScreen>::with_epoch(e);
         let mut got = Vec::new();
         let mut rest = &items[..];
         while !rest.is_empty() {
             let k = 1 + r.below(rest.len().min(3 * ROWS) as u64) as usize;
-            eng.run(&mut rho, &rest[..k], &mut got);
+            eng.run(&mut rho, &rest[..k], &mut got).unwrap();
             rest = &rest[k..];
         }
         assert_eq!(got, want, "case {case}: E {e}");
