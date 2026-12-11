@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! F-3: tsdetect's Q in fixed point, as a circuit would update it, against
+//! Rust's f64 Q: which verdicts and detections move, and how far σ is off.
+//!
+//!   cargo run --release --example tsfixed -- FILE... [--frac 24,28,32,40]
+//!
+//! tsdetect's verdict reads only the alarm, which Q makes, so here the fixed
+//! point reaches the verdicts themselves (zscreen's Q reached only its
+//! record). The mirror keeps every Q value at F fraction bits in i128:
+//! products shift down by F with the floor, as ρ's fixed point does; the
+//! constants K, H, L, CAP are powers of two, so shifts; α is the same table,
+//! 1/(n+1) rounded to F bits for n < SPAN and 2^-8 after (exact). x comes
+//! at 28 fraction bits, as the circuit takes it.
+//!
+//! y ≈ 1/√var takes two Newton steps per item, as in f64. The f64 seed
+//! comes from the bits of a double; here it is a power of two from the
+//! variance's bit length: y0 = 2^-⌈e/2⌉ for var in [2^e, 2^(e+1)), so that
+//! var·y0² lies in [0.5, 2). σ's relative error |y·√var − 1| is measured
+//! after warm-up (√ in f64, for the measurement only), for f64 and for each
+//! F, with the number of reseeds.
+//!
+//! The f64 mirror is checked first against the production engine: its
+//! verdicts must equal the engine's.
+
+use bpu::driver::TextItem;
+use bpu::workloads::tsdetect::{self, TsDetect};
+use bpu::workloads::zscreen::Sample;
+use bpu::{epoch_lengths, Bss, Engine, RustLanes, Verdict};
+
+const FX: u32 = 28;
+
+#[derive(Clone, Copy, Default)]
+struct Fix {
+    mean: i128,
+    var: i128,
+    up: i128,
+    down: i128,
+    y: i128,
+    seen: u64,
+    alarm: bool,
+}
+
+#[derive(Default)]
+struct Stats {
+    reseeds: u64,
+    max_err: f64,
+    errs: Vec<f64>,
+}
+
+fn mul(a: i128, b: i128, f: u32) -> i128 {
+    (a * b) >> f
+}
+
+/// One Newton step towards 1/√v (both at f fraction bits), reseeding from
+/// v's bit length when v·y² is outside (0.25, 2.25), as tsdetect's newton.
+fn newton(v: i128, y: i128, f: u32, st: &mut Stats) -> i128 {
+    if v <= 0 {
+        return 0;
+    }
+    let one = 1i128 << f;
+    let t = mul(mul(v, y, f), y, f);
+    let (y, t) = if t > one / 4 && t < one * 9 / 4 {
+        (y, t)
+    } else {
+        st.reseeds += 1;
+        // v in [2^e, 2^(e+1)) as a real number: e = bit length - 1 - f
+        let e = (128 - v.leading_zeros()) as i32 - 1 - f as i32;
+        let s = (e + 1).div_euclid(2); // ⌈e/2⌉
+        let y = if f as i32 - s >= 0 { one >> s.max(0) << (-s).max(0) } else { 0 };
+        (y, mul(mul(v, y, f), y, f))
+    };
+    // y·(1.5 − t/2)
+    mul(y, one + one / 2 - t / 2, f)
+}
+
+fn advance_fixed(q: Fix, x: &Sample, f: u32, recip: &[i128], st: &mut Stats) -> Fix {
+    let x28 = (x.x * (1u64 << FX) as f64).round() as i128;
+    let xf = if f >= FX { x28 << (f - FX) } else { x28 >> (FX - f) };
+    if q.seen == 0 {
+        return Fix { mean: xf, seen: 1, ..q };
+    }
+    let alpha = recip[(q.seen as usize).min(tsdetect::SPAN - 1)];
+    let d = xf - q.mean;
+    let sigma = mul(q.var, q.y, f);
+    let slack = sigma >> 1; // K = 1/2
+    let cap = sigma << 4; // CAP = 16
+    let up = (q.up + d - slack).max(0).min(cap);
+    let down = (q.down - d - slack).max(0).min(cap);
+    let alarm = if q.alarm {
+        !(up < sigma && down < sigma) // L = 1
+    } else {
+        q.seen >= tsdetect::WARMUP && (up > sigma << 3 || down > sigma << 3) // H = 8
+    };
+    let (mean, var) = if alarm {
+        (q.mean, q.var)
+    } else {
+        let ad = mul(alpha, d, f);
+        let one = 1i128 << f;
+        (q.mean + ad, mul(one - alpha, q.var + mul(ad, d, f), f))
+    };
+    let y = newton(var, newton(var, q.y, f, st), f, st);
+    if q.seen >= tsdetect::WARMUP && var > 0 {
+        let v = var as f64 / 2f64.powi(f as i32);
+        let e = (y as f64 / 2f64.powi(f as i32) * v.sqrt() - 1.0).abs();
+        st.max_err = st.max_err.max(e);
+        st.errs.push(e);
+    }
+    Fix { mean, var, up, down, y, seen: q.seen + 1, alarm }
+}
+
+/// tsdetect's advance, as production computes it (the engine keeps it
+/// behind its token), with its σ error measured.
+fn advance_f64(q: tsdetect::Q, x: &Sample, st: &mut Stats) -> tsdetect::Q {
+    let t = bpu::chain_q::<TsDetect>(q, std::slice::from_ref(x));
+    if q.seen >= tsdetect::WARMUP && t.var > 0.0 {
+        let e = (t.y * t.var.sqrt() - 1.0).abs();
+        st.max_err = st.max_err.max(e);
+        st.errs.push(e);
+    }
+    t
+}
+
+fn pct(v: &mut [f64], p: f64) -> f64 {
+    if v.is_empty() {
+        return 0.0;
+    }
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    v[((v.len() - 1) as f64 * p) as usize]
+}
+
+/// Rising edges of the verdicts: detections.
+fn detections(v: &[bool]) -> usize {
+    v.iter().zip(std::iter::once(&false).chain(v.iter())).filter(|(a, b)| **a && !**b).count()
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let fracs: Vec<u32> = args
+        .iter()
+        .position(|a| a == "--frac")
+        .map(|i| args[i + 1].split(',').map(|v| v.parse().unwrap()).collect())
+        .unwrap_or_else(|| vec![24, 28, 32, 40]);
+    let files: Vec<&String> =
+        args.iter().enumerate().filter(|(i, a)| !a.starts_with("--") && (*i == 0 || args[i - 1] != "--frac")).map(|(_, a)| a).collect();
+    for file in files {
+        let text = std::fs::read_to_string(file).unwrap();
+        let items: Vec<Sample> = text.lines().filter(|l| !l.trim().is_empty()).map(|l| Sample::parse(l).unwrap()).collect();
+
+        let mut eng = Engine::<TsDetect>::new();
+        let mut want = Vec::new();
+        eng.run(&mut RustLanes::default(), &items, &mut want).unwrap();
+
+        // the view at each item: the alarm at the last boundary before it
+        let mut boundary = vec![false; items.len() + 1];
+        let mut at = 0;
+        for len in epoch_lengths(TsDetect::EPOCH) {
+            if at > items.len() {
+                break;
+            }
+            boundary[at.min(items.len())] = true;
+            at += len;
+        }
+        let verdicts = |alarms: &[bool]| -> Vec<bool> {
+            let mut frozen = false;
+            (0..items.len())
+                .map(|i| {
+                    if boundary[i] && i > 0 {
+                        frozen = alarms[i - 1];
+                    }
+                    frozen
+                })
+                .collect()
+        };
+
+        let mut st64 = Stats::default();
+        let mut q = TsDetect::init_q();
+        let mut a64 = Vec::with_capacity(items.len());
+        for x in &items {
+            q = advance_f64(q, x, &mut st64);
+            a64.push(q.alarm);
+        }
+        let v64 = verdicts(&a64);
+        let prod: Vec<bool> = want.iter().map(|v| *v == Verdict::Pass).collect();
+        assert_eq!(v64, prod, "{file}: the f64 mirror's verdicts are not the engine's");
+        let d64 = detections(&v64);
+        println!(
+            "{file}: {} items, f64: {} detections, {} passed; σ error max {:.2e}, 99.9% {:.2e}",
+            items.len(),
+            d64,
+            v64.iter().filter(|v| **v).count(),
+            st64.max_err,
+            pct(&mut st64.errs, 0.999)
+        );
+        for &f in &fracs {
+            let recip: Vec<i128> = (0..tsdetect::SPAN).map(|i| ((1u128 << f) as f64 / (i as f64 + 1.0)).round() as i128).collect();
+            let mut st = Stats::default();
+            let mut q = Fix::default();
+            let mut af = Vec::with_capacity(items.len());
+            for x in &items {
+                q = advance_fixed(q, x, f, &recip, &mut st);
+                af.push(q.alarm);
+            }
+            let vf = verdicts(&af);
+            let moved = vf.iter().zip(&v64).filter(|(a, b)| a != b).count();
+            println!(
+                "  .{f}: verdicts moved {moved}, detections {} ({:+}); σ error max {:.2e}, 99.9% {:.2e}; reseeds {}",
+                detections(&vf),
+                detections(&vf) as i64 - d64 as i64,
+                st.max_err,
+                pct(&mut st.errs, 0.999),
+                st.reseeds
+            );
+        }
+    }
+}
