@@ -47,7 +47,7 @@ interface ZScreenView;
   method Bool over;                // with it: n past EXACT_MAX_N, admit no item
 endinterface
 
-typedef enum { Idle, Mul, Sqrt, Div, Done } BPhase deriving (Bits, Eq);
+typedef enum { Idle, Mul, Sqrt, Div, Fin, Done } BPhase deriving (Bits, Eq);
 typedef enum { Idle, Scale, Div, Done } IPhase deriving (Bits, Eq);
 
 (* synthesize *)
@@ -63,7 +63,7 @@ module mkZScreenView(ZScreenView);
   Reg#(UInt#(62)) bits2 <- mkReg(0);  // |S| >> i
   Reg#(UInt#(124)) mc2 <- mkReg(0);   // |S|·2^i
   Reg#(UInt#(124)) acc2 <- mkReg(0);  // S²
-  // ⌊√T⌋ digit by digit, T < 2^128
+  // ⌊√T⌋ digit by digit, T < 2^128, its pairs taken from the top
   Reg#(UInt#(128)) t <- mkReg(0);
   Reg#(UInt#(64)) root <- mkReg(0);
   Reg#(UInt#(67)) rem <- mkReg(0);
@@ -107,8 +107,11 @@ module mkZScreenView(ZScreenView);
       bi <= bi + 1;
   endrule
 
+  // T moves up two bits a clock, so each digit pair is its top two bits:
+  // no shifter picks a pair by the digit's index
   rule sqrt (bp == Sqrt);
-    UInt#(2) pair = truncate(t >> (2 * bi));
+    UInt#(2) pair = truncate(t >> 126);
+    t <= t << 2;
     UInt#(67) r2 = (rem << 2) | zeroExtend(pair);
     UInt#(67) trial = (zeroExtend(root) << 2) | 1;
     UInt#(64) root2 = root << 1;
@@ -159,12 +162,15 @@ module mkZScreenView(ZScreenView);
     remHi <= rh;
     numLo <= ql;
     remLo <= rl;
-    if (bi == 0) begin
-      hi <= floorDiv(qh, rh, negHi);
-      lo <= -floorDiv(ql, rl, negLo);
-      bp <= Done;
-    end else
-      bi <= bi - 1;
+    if (bi == 0) bp <= Fin; else bi <= bi - 1;
+  endrule
+
+  // the floor's correction and lo's negation, a clock after the last
+  // quotient bit rather than behind it
+  rule fin (bp == Fin);
+    hi <= floorDiv(numHi, remHi, negHi);
+    lo <= -floorDiv(numLo, remLo, negLo);
+    bp <= Done;
   endrule
 
   // e: the least even e with 2^e >= V, two at a time; V up to 2^71 − 1
