@@ -119,9 +119,9 @@ fn circuit_model_admits_up_to_zscreens_count() {
     let q = ZScreenCircuit::init_q();
     let mut m = zscreen::M::empty();
     m.n = zscreen::EXACT_MAX_N;
-    assert!(ZScreenCircuit::admits(&ZScreenCircuit::view(&m, &q)));
+    assert!(ZScreenCircuit::admits(&ZScreenCircuit::view(&m, &q)).is_ok());
     m.n += 1;
-    assert!(!ZScreenCircuit::admits(&ZScreenCircuit::view(&m, &q)));
+    assert_eq!(ZScreenCircuit::admits(&ZScreenCircuit::view(&m, &q)), Err(bpu::Breach::Count));
 }
 
 // ---- tsdetect's circuit model (src/workloads/tsdetect_circuit.rs)
@@ -131,7 +131,7 @@ use bpu::workloads::tsdetect_circuit::TsDetectCircuit;
 
 #[test]
 fn tsdetect_circuit_model_resident_is_fixed() {
-    assert_eq!(resident::<TsDetectCircuit>(), 146);
+    assert_eq!(resident::<TsDetectCircuit>(), 147);
 }
 
 /// contribute reads no Q, so M's sums and count are tsdetect's; the count

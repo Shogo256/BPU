@@ -295,8 +295,12 @@ impl Bss for Capped {
     fn view(m: &Count, _: &()) -> u64 {
         m.0
     }
-    fn admits(v: &u64) -> bool {
-        *v < CAP
+    fn admits(v: &u64) -> Result<(), bpu::Breach> {
+        if *v < CAP {
+            Ok(())
+        } else {
+            Err(bpu::Breach::Count)
+        }
     }
     fn contribute(_: &u64, _: &f64) -> Count {
         Count(1)
@@ -326,14 +330,14 @@ fn a_run_stops_where_the_view_does_not_admit() {
     for i in 0..CAP {
         assert_eq!(eng.step(&(i as f64)), Ok(if i % 2 == 1 { Verdict::Pass } else { Verdict::Drop }));
     }
-    assert_eq!(eng.step(&(CAP as f64)), Err(bpu::Refused { absorbed: CAP as usize }));
-    assert_eq!(eng.step(&(CAP as f64)), Err(bpu::Refused { absorbed: CAP as usize }), "refused again, nothing taken");
+    assert_eq!(eng.step(&(CAP as f64)), Err(bpu::Refused { absorbed: CAP as usize, breach: bpu::Breach::Count }));
+    assert_eq!(eng.step(&(CAP as f64)), Err(bpu::Refused { absorbed: CAP as usize, breach: bpu::Breach::Count }), "refused again, nothing taken");
     assert_eq!(eng.m().0, CAP);
     for rows in [1, 3, 4, 7, 64] {
         let mut eng = Engine::<Capped>::new();
         let mut v = Vec::new();
         let r = eng.run(&mut RustLanes { max_rows: rows }, &items, &mut v);
-        assert_eq!(r, Err(bpu::Refused { absorbed: CAP as usize }), "rows {rows}");
+        assert_eq!(r, Err(bpu::Refused { absorbed: CAP as usize, breach: bpu::Breach::Count }), "rows {rows}");
         assert_eq!(v.len(), CAP as usize, "rows {rows}: one verdict per item taken");
         assert_eq!(eng.m().0, CAP);
     }
@@ -360,12 +364,12 @@ fn zscreen_admits_up_to_its_declared_count() {
         zscreen::M { n, s: 0, ss: n2 * top * top, ..zscreen::M::empty() }
     };
     let v = ZScreen::view(&at(EXACT_MAX_N), &q);
-    assert!(!v.over && ZScreen::admits(&v));
+    assert!(!v.over && ZScreen::admits(&v).is_ok());
     let v = ZScreen::view(&at(EXACT_MAX_N + 1), &q);
-    assert!(v.over && !ZScreen::admits(&v));
+    assert!(v.over && ZScreen::admits(&v) == Err(bpu::Breach::Count));
     assert_eq!((v.lo, v.hi), (-NO_BOUND, NO_BOUND));
     let v = ZScreen::view(&at(u64::MAX / 2), &q);
-    assert!(v.over && !ZScreen::admits(&v));
+    assert!(v.over && ZScreen::admits(&v) == Err(bpu::Breach::Count));
 }
 
 /// The decision as first written: (n·fx − S)² > K²·(n·SS − S²), in i128.

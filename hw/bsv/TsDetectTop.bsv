@@ -18,7 +18,7 @@ interface TsDetectTop;
    method Action put(Bit#(33) fx);
    method ActionValue#(Bool) verdict;
    method Action finish;
-   // The stream's M and then Q (218 + 319 bits), 32 bits a word, least
+   // The stream's M and then Q (218 + 320 bits), 32 bits a word, least
    // significant first; ready once finished.
    method Bit#(32) result(UInt#(6) i);
 endinterface

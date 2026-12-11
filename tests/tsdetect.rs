@@ -38,8 +38,8 @@ fn tsdetect_resident_is_fixed() {
     use core::mem::size_of;
     assert_eq!(size_of::<tsdetect::M>(), 48);
     assert_eq!(size_of::<tsdetect::Q>(), 56);
-    assert_eq!(size_of::<tsdetect::View>(), 2);
-    assert_eq!(resident::<TsDetect>(), 106);
+    assert_eq!(size_of::<tsdetect::View>(), 3);
+    assert_eq!(resident::<TsDetect>(), 107);
 }
 
 /// Lane independence (spec/bpu.md 5.1) for tsdetect: each epoch dealt to
@@ -167,8 +167,66 @@ fn tsdetect_admits_up_to_its_declared_count() {
     let q = TsDetect::init_q();
     let mut m = tsdetect::M::empty();
     m.n = tsdetect::MAX_N;
-    assert!(TsDetect::admits(&TsDetect::view(&m, &q)));
+    assert_eq!(TsDetect::admits(&TsDetect::view(&m, &q)), Ok(()));
     m.n += 1;
-    assert!(!TsDetect::admits(&TsDetect::view(&m, &q)));
+    assert_eq!(TsDetect::admits(&TsDetect::view(&m, &q)), Err(bpu::Breach::Count));
     assert_eq!(tsdetect::MAX_N + TsDetect::EPOCH as u64, (1 << 31) - 1, "n where a run stops fits 31 bits");
+}
+
+/// tsdetect's declared σ: a long run of one value takes the EWMA's variance
+/// below VAR_MIN, however wide the input was before. The first item to read
+/// such a variance sets Q's low, the next boundary's view carries it, and
+/// the run stops there with Breach::Sigma, the same item in `step` and in
+/// lanes of any width; every verdict before reads an alarm made from a
+/// variance at or above VAR_MIN.
+#[test]
+fn a_run_stops_where_the_variance_falls_below_the_declared_sigma() {
+    let mut r = Rng(7);
+    let mut items = signal(&mut r, 1000, &[], 0, 0.0);
+    items.extend((0..5000).map(|_| Sample::new(10.0).unwrap()));
+
+    let mut eng = Engine::<TsDetect>::new();
+    let mut first_low = None;
+    let mut stopped = None;
+    for (i, x) in items.iter().enumerate() {
+        let before = eng.q().var;
+        match eng.step(x) {
+            Ok(_) => {
+                if first_low.is_none() && eng.q().low {
+                    assert!(before < tsdetect::VAR_MIN && i as u64 >= tsdetect::WARMUP);
+                    first_low = Some(i);
+                }
+            }
+            Err(e) => {
+                assert_eq!(e, bpu::Refused { absorbed: i, breach: bpu::Breach::Sigma });
+                stopped = Some(i);
+                break;
+            }
+        }
+    }
+    let (low, stop) = (first_low.expect("the variance falls below VAR_MIN"), stopped.expect("the run stops"));
+    assert!(low > 1000, "not while the input is noise");
+    assert!(stop > low && stop - low <= TsDetect::EPOCH, "stopped at the next boundary: {low} -> {stop}");
+
+    for rows in [1, 3, 4, 7, 64] {
+        let mut e2 = Engine::<TsDetect>::new();
+        let mut v = Vec::new();
+        let got = e2.run(&mut RustLanes { max_rows: rows }, &items, &mut v);
+        assert_eq!(got, Err(bpu::Refused { absorbed: stop, breach: bpu::Breach::Sigma }), "rows {rows}");
+        assert_eq!(e2.m(), eng.m(), "rows {rows}");
+    }
+}
+
+/// Warm-up is not counted: the first variances are near 0 whatever the
+/// input, and a run of one value from the start stops only after WARMUP.
+#[test]
+fn warm_up_does_not_set_low() {
+    let mut q = TsDetect::init_q();
+    let x = [Sample::new(3.0).unwrap()];
+    for _ in 0..tsdetect::WARMUP {
+        q = chain_q::<TsDetect>(q, &x);
+        assert!(!q.low);
+    }
+    q = chain_q::<TsDetect>(q, &x);
+    assert!(q.low);
 }

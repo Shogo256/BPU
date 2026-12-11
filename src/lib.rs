@@ -19,6 +19,15 @@ pub enum Verdict {
     Drop,
 }
 
+/// Which of its declarations (spec/bpu.md 3.6) a stream passed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Breach {
+    /// M counted more items than the workload declares.
+    Count,
+    /// The variance Q keeps fell below the declared σ's square.
+    Sigma,
+}
+
 /// The engine took no further item: the view frozen at the last boundary
 /// does not admit one (`Bss::admits`), as when the stream has passed a count
 /// the workload declares. The verdicts and M of every item before stay as
@@ -26,11 +35,16 @@ pub enum Verdict {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Refused {
     pub absorbed: usize,
+    pub breach: Breach,
 }
 
 impl core::fmt::Display for Refused {
     fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
-        write!(f, "after {} items the stream passed what the workload declares; no further item is taken", self.absorbed)
+        let what = match self.breach {
+            Breach::Count => "passed the count the workload declares",
+            Breach::Sigma => "fell below the σ the workload declares",
+        };
+        write!(f, "after {} items the stream {what}; no further item is taken", self.absorbed)
     }
 }
 
@@ -103,10 +117,10 @@ pub trait Bss {
     /// Whether items may be read against this view. A workload declares the
     /// range it is exact over (spec/bpu.md 3.6: values, σ, count); a view
     /// built past it admits nothing, and the engine stops there rather than
-    /// give verdicts whose meaning has silently changed. Every view admits
-    /// by default.
-    fn admits(_v: &Self::View) -> bool {
-        true
+    /// give verdicts whose meaning has silently changed, saying which
+    /// declaration was passed. Every view admits by default.
+    fn admits(_v: &Self::View) -> Result<(), Breach> {
+        Ok(())
     }
 
     /// `contribute : &View -> Item -> M`
@@ -248,8 +262,8 @@ impl<S: Bss> Engine<S> {
     /// Refused, and nothing changes, when the view does not admit the item.
     #[inline]
     pub fn step(&mut self, item: &S::Item) -> Result<Verdict, Refused> {
-        if !S::admits(&self.view) {
-            return Err(Refused { absorbed: self.absorbed });
+        if let Err(breach) = S::admits(&self.view) {
+            return Err(Refused { absorbed: self.absorbed, breach });
         }
         let v = S::decide(&self.view, item);
         self.m = absorb::<S>(self.m, &self.view, item);
@@ -273,8 +287,8 @@ impl<S: Bss> Engine<S> {
         let t = StepToken(());
         let mut rest = items;
         while !rest.is_empty() {
-            if !S::admits(&self.view) {
-                return Err(Refused { absorbed: self.absorbed });
+            if let Err(breach) = S::admits(&self.view) {
+                return Err(Refused { absorbed: self.absorbed, breach });
             }
             let k = (self.len - self.filled).min(rows).min(rest.len());
             let (seg, tail) = rest.split_at(k);

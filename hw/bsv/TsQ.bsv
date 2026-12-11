@@ -35,6 +35,7 @@ typedef struct {
   UInt#(61) y;               // 21.40: 1/√var, the seed at most 2^20
   UInt#(9) seen;             // up to SPAN
   Bool alarm;
+  Bool low;                  // a past item read a variance below 2^-16
 } TsQState deriving (Bits, Eq, FShow);
 
 interface TsQ;
@@ -61,6 +62,11 @@ module mkTsQ(TsQ);
   Reg#(UInt#(61)) y <- mkReg(0);
   Reg#(UInt#(9)) seen <- mkReg(0);
   Reg#(Bool) alarm <- mkReg(False);
+  // tsdetect's declared σ >= 2^-8, as the variance Q keeps: set when an
+  // item after warm-up reads a variance below 2^-16, that is with all its
+  // bits from 2^-16 up 0 (a NOR, no comparison's carry), and kept. It
+  // reads the variance and the count and feeds nothing in Q's loop.
+  Reg#(Bool) low <- mkReg(False);
 
   // 1/(n+1) at 40 fraction bits, rounded
   function UInt#(41) recipAt(Integer i) = fromInteger((one + (i + 1) / 2) / (i + 1));
@@ -201,6 +207,7 @@ module mkTsQ(TsQ);
       seen <= 1;
     end else begin
       d <= xf - signExtend(mean);
+      if (seen >= 256 && (pack(variance) >> (valueOf(TF) - 16)) == 0) low <= True;
       alpha <= unpack(zeroExtend(pack(recip[min(seen, 255)])));
       mA <= v;
       mB <= unpack(zeroExtend(pack(y)));
@@ -209,7 +216,7 @@ module mkTsQ(TsQ);
   endmethod
 
   method TsQState q if (ph == Idle);
-    return TsQState { mean: mean, variance: variance, up: up, down: down, y: y, seen: seen, alarm: alarm };
+    return TsQState { mean: mean, variance: variance, up: up, down: down, y: y, seen: seen, alarm: alarm, low: low };
   endmethod
 endmodule
 

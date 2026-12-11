@@ -16,9 +16,10 @@
 // its own. The verdict is the view's alarm, and the count in alarm counts
 // the items put under an alarm: decide and record read nothing else.
 //
-// Past tsdetect's declared count (MAX_N) a boundary's view admits no item:
-// put is never ready again, refused says so, and the M of every item
-// before stays as merged.
+// Past tsdetect's declared count (MAX_N), or once Q's variance has fallen
+// below its declared σ (Q's low), a boundary's view admits no item: put is
+// never ready again, refused says which, and the M of every item before
+// stays as merged.
 
 package TsDetect;
 
@@ -53,7 +54,7 @@ interface TsDetect;
    method Action finish;                // the end of the stream
    method TsM m;                        // ready once finished
    method TsQState q;
-   method Bool refused;                 // past the declared count
+   method UInt#(2) refused;             // 0 no; 1 past the count; 2 below the σ
 endinterface
 
 typedef enum { Init, Run, Roll, Last, Done, Stop, Over } Phase deriving (Bits, Eq);
@@ -70,6 +71,7 @@ module mkTsDetect(TsDetect);
    Reg#(TsM) mt <- mkReg(TsM { n: 0, s: 0, ss: 0, inAlarm: 0 });   // inAlarm kept apart, below
    Reg#(N) inAlarm <- mkReg(0);
    Reg#(Bool) viewAlarm <- mkReg(False);
+   Reg#(UInt#(2)) breach <- mkReg(0);
    Reg#(UInt#(16)) len <- mkReg(1);
    Reg#(UInt#(16)) filled <- mkReg(0);
    Reg#(N) taken <- mkReg(0);              // items put so far
@@ -101,18 +103,22 @@ module mkTsDetect(TsDetect);
    endrule
 
    // a boundary: the view is the alarm of Q, idle once the epoch's last
-   // item is in it, and whether n has passed the declared count (n is the
+   // item is in it, whether n has passed the declared count (n is the
    // items put, which the control counts itself: the lane need not be
-   // drained); the next epoch is min(n, E) items. A view past the count
-   // admits no item: the lane's last segment is merged and the run stops.
+   // drained), and Q's low; the next epoch is min(n, E) items. A view past
+   // the count or below the σ admits no item: the lane's last segment is
+   // merged and the run stops. The count is named first, as tsdetect's
+   // admits names it.
    rule boundary (phase == Run && filled == len);
       let s = qq.q;
       viewAlarm <= s.alarm;
       filled <= 0;
       UInt#(16) e = fromInteger(`TS_EPOCH);
       len <= max(1, min(truncate(taken), e));
-      if (taken > fromInteger(`TS_MAX_N)) begin
+      Bool over = taken > fromInteger(`TS_MAX_N);
+      if (over || s.low) begin
          lane.flush;
+         breach <= over ? 1 : 2;
          phase <= Stop;
       end
    endrule
@@ -171,7 +177,7 @@ module mkTsDetect(TsDetect);
    endmethod
 
    method TsQState q = qq.q;
-   method Bool refused = phase == Over;
+   method UInt#(2) refused = phase == Over ? breach : 0;
 endmodule
 
 endpackage

@@ -54,10 +54,10 @@ int main(int argc, char** argv) {
       m.EN_put = 0; m.eval();
       while (!m.RDY_q) { tick(); clocks++; m.eval(); }
       const uint32_t* w = m.q.data();
-      // TsQState: mean 57 | var 71 | up 60 | down 60 | y 61 | seen 9 | alarm 1
-      printf("q %s %s %s %s %s %s %d\n", dec(getBits(w, 262, 57, true)).c_str(), dec(getBits(w, 191, 71, false)).c_str(),
-             dec(getBits(w, 131, 60, false)).c_str(), dec(getBits(w, 71, 60, false)).c_str(),
-             dec(getBits(w, 10, 61, false)).c_str(), dec(getBits(w, 1, 9, false)).c_str(), int(w[0] & 1));
+      // TsQState: mean 57 | var 71 | up 60 | down 60 | y 61 | seen 9 | alarm 1 | low 1
+      printf("q %s %s %s %s %s %s %d %d\n", dec(getBits(w, 263, 57, true)).c_str(), dec(getBits(w, 192, 71, false)).c_str(),
+             dec(getBits(w, 132, 60, false)).c_str(), dec(getBits(w, 72, 60, false)).c_str(),
+             dec(getBits(w, 11, 61, false)).c_str(), dec(getBits(w, 2, 9, false)).c_str(), int((w[0] >> 1) & 1), int(w[0] & 1));
     } else {
       return 2;
     }

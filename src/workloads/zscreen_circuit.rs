@@ -19,7 +19,7 @@
 
 use crate::driver::TextItem;
 use crate::workloads::zscreen::{self, Sample, BINS, EXACT_MAX_N, M};
-use crate::{Bss, Monoid, StepToken, Verdict};
+use crate::{Breach, Bss, Monoid, StepToken, Verdict};
 use std::io::{self, Write};
 
 /// Q's fraction bits (spec/bpu.md 3.6).
@@ -126,8 +126,12 @@ impl Bss for ZScreenCircuit {
         View { lo, hi, mean, inv_var, k: ((e as i32 - QF as i32) / 2) as i8, over }
     }
 
-    fn admits(v: &View) -> bool {
-        !v.over
+    fn admits(v: &View) -> Result<(), Breach> {
+        if v.over {
+            Err(Breach::Count)
+        } else {
+            Ok(())
+        }
     }
 
     fn contribute(_: &View, x: &Item) -> M {

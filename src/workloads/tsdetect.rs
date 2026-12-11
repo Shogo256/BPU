@@ -44,7 +44,7 @@
 //! bounded only empirically.
 
 use crate::workloads::zscreen::Sample;
-use crate::{Bss, Monoid, StepToken, Verdict};
+use crate::{Breach, Bss, Monoid, StepToken, Verdict};
 use core::mem::{align_of, size_of};
 
 /// Baseline decay: α = 1/(n+1) while n < SPAN, a running mean and
@@ -84,6 +84,12 @@ pub const WARMUP: u64 = SPAN as u64;
 /// count, at most EPOCH items further, so 2^31 - 1 - EPOCH. A view past it
 /// admits no item, in software as in the circuit (hw/bsv/TsDetect.bsv).
 pub const MAX_N: u64 = (1 << 31) - 1 - <TsDetect as Bss>::EPOCH as u64;
+/// The σ tsdetect declares, σ >= 2^-8 (spec/bpu.md 3.6), as the variance
+/// it bounds: what Q keeps is the EWMA's variance, not the input's σ, and
+/// a long run of one value takes that variance towards 0 however wide the
+/// input is. Below it the fixed point of the circuit no longer gives the
+/// alarm f64 gives.
+pub const VAR_MIN: f64 = 1.0 / 65536.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct M {
@@ -116,6 +122,11 @@ pub struct Q {
     pub y: f64,
     pub seen: u64,
     pub alarm: bool,
+    /// The variance a past item read for σ was below VAR_MIN, after warm-up.
+    /// Once set it stays: an item that read such a variance made an alarm
+    /// outside the declaration, and that alarm reaches the verdicts only
+    /// through the view of the next boundary, which this refuses.
+    pub low: bool,
 }
 
 /// A first guess at 1/√v from the bits of v: a shift and a subtraction on
@@ -144,12 +155,13 @@ fn newton(v: f64, y: f64) -> f64 {
 }
 
 /// What the per-item functions read: the alarm state at the last boundary,
-/// and whether M has passed the declared count (the only thing the view
-/// reads from M).
+/// whether M has passed the declared count (the only thing the view reads
+/// from M), and whether Q's variance has fallen below the declared σ.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct View {
     pub alarm: bool,
     pub over: bool,
+    pub low: bool,
 }
 
 const fn round_up(n: usize, align: usize) -> usize {
@@ -165,11 +177,11 @@ impl Bss for TsDetect {
     type View = View;
 
     // M: s, ss (i128) + n, in_alarm, padded to i128's alignment;
-    // Q: mean, var, up, down, y, seen (8 bytes each) + alarm, padded to 8;
-    // View: alarm and over.
+    // Q: mean, var, up, down, y, seen (8 bytes each) + alarm and low,
+    // padded to 8; View: alarm, over and low.
     const RESIDENT: usize = round_up(2 * size_of::<i128>() + 2 * 8, align_of::<i128>())
-        + round_up(6 * 8 + size_of::<bool>(), 8)
-        + 2 * size_of::<bool>();
+        + round_up(6 * 8 + 2 * size_of::<bool>(), 8)
+        + 3 * size_of::<bool>();
 
     // Provisional (OPEN-7): the largest measured E that detects exactly the
     // anomalies E = 1 detects, tsdetect's declared tolerance. The verdict
@@ -178,15 +190,21 @@ impl Bss for TsDetect {
     const EPOCH: usize = 4;
 
     fn init_q() -> Q {
-        Q { mean: 0.0, var: 0.0, up: 0.0, down: 0.0, y: 0.0, seen: 0, alarm: false }
+        Q { mean: 0.0, var: 0.0, up: 0.0, down: 0.0, y: 0.0, seen: 0, alarm: false, low: false }
     }
 
     fn view(m: &M, q: &Q) -> View {
-        View { alarm: q.alarm, over: m.n > MAX_N }
+        View { alarm: q.alarm, over: m.n > MAX_N, low: q.low }
     }
 
-    fn admits(v: &View) -> bool {
-        !v.over
+    fn admits(v: &View) -> Result<(), Breach> {
+        if v.over {
+            Err(Breach::Count)
+        } else if v.low {
+            Err(Breach::Sigma)
+        } else {
+            Ok(())
+        }
     }
 
     fn contribute(_: &View, x: &Sample) -> M {
@@ -213,6 +231,9 @@ impl Bss for TsDetect {
         let alpha = RECIP[(q.seen as usize).min(SPAN - 1)];
         let d = x.x - q.mean;
         let sigma = q.var * q.y; // ≈ √var, without a square root (OPEN-2)
+        // warm-up is not counted: its first variances are near 0 whatever
+        // the input, and no alarm can rise in it
+        let low = q.low || (q.seen >= WARMUP && q.var < VAR_MIN);
         let slack = K * sigma;
         let up = (q.up + d - slack).max(0.0).min(CAP * sigma);
         let down = (q.down - d - slack).max(0.0).min(CAP * sigma);
@@ -227,6 +248,6 @@ impl Bss for TsDetect {
         } else {
             (q.mean + alpha * d, (1.0 - alpha) * (q.var + alpha * d * d))
         };
-        Q { mean, var, up, down, y: newton(var, newton(var, q.y)), seen: q.seen + 1, alarm }
+        Q { mean, var, up, down, y: newton(var, newton(var, q.y)), seen: q.seen + 1, alarm, low }
     }
 }

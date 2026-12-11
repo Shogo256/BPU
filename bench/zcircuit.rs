@@ -65,7 +65,7 @@ fn main() {
             if bounds.contains(&(i + 1)) {
                 refused = match limit {
                     Some(l) => model.m().n > l,
-                    None => !ZScreenCircuit::admits(model.view()),
+                    None => ZScreenCircuit::admits(model.view()).is_err(),
                 };
             }
         }

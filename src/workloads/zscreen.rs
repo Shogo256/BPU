@@ -27,7 +27,7 @@
 //! (spec/bpu.md 3.2).
 
 use crate::driver::TextItem;
-use crate::{Bss, Monoid, StepToken, Verdict};
+use crate::{Breach, Bss, Monoid, StepToken, Verdict};
 use core::mem::{align_of, size_of};
 use std::io::{self, Write};
 
@@ -253,8 +253,12 @@ impl Bss for ZScreen {
         View { lo, hi, mean: q.mean, inv_var, k, over: m.n > EXACT_MAX_N }
     }
 
-    fn admits(v: &View) -> bool {
-        !v.over
+    fn admits(v: &View) -> Result<(), Breach> {
+        if v.over {
+            Err(Breach::Count)
+        } else {
+            Ok(())
+        }
     }
 
     fn contribute(_: &View, x: &Sample) -> M {

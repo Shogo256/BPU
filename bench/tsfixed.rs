@@ -48,6 +48,8 @@ struct Fix {
     y: i128,
     seen: u64,
     alarm: bool,
+    /// As tsdetect's: a past item read a variance below 2^-16.
+    low: bool,
 }
 
 #[derive(Default)]
@@ -131,6 +133,7 @@ fn advance_fixed(q: Fix, x: &Sample, f: u32, recip: &[i128], st: &mut Stats) -> 
     let alpha = recip[(q.seen as usize).min(tsdetect::SPAN - 1)];
     let d = xf - q.mean;
     let sigma = mul_k(q.var, q.y, f, st, 0);
+    let low = q.low || (q.seen >= tsdetect::WARMUP && q.var < 1i128 << (f - 16));
     let slack = sigma >> 1; // K = 1/2
     let cap = sigma << 4; // CAP = 16
     let up = (q.up + d - slack).max(0).min(cap);
@@ -155,7 +158,7 @@ fn advance_fixed(q: Fix, x: &Sample, f: u32, recip: &[i128], st: &mut Stats) -> 
         st.max_err = st.max_err.max(e);
         st.errs.push(e);
     }
-    Fix { mean, var, up, down, y, seen: q.seen + 1, alarm }
+    Fix { mean, var, up, down, y, seen: q.seen + 1, alarm, low }
 }
 
 /// tsdetect's advance, as production computes it (the engine keeps it
@@ -310,7 +313,7 @@ fn trace(file: &str, prefix: &str) {
         if i < 3000 || i % 997 == 0 || i + 1 == items.len() {
             tin.push_str("q\n");
             let seen = q.seen.min(tsdetect::SPAN as u64);
-            writeln!(twant, "q {} {} {} {} {} {} {}", q.mean, q.var, q.up, q.down, q.y, seen, q.alarm as u8).unwrap();
+            writeln!(twant, "q {} {} {} {} {} {} {} {}", q.mean, q.var, q.up, q.down, q.y, seen, q.alarm as u8, q.low as u8).unwrap();
         }
     }
     std::fs::write(format!("{prefix}.tin"), tin).unwrap();

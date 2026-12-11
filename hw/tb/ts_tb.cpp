@@ -6,9 +6,9 @@
 // comes, and calls finish after the last. Output, as zcircuit writes what
 // is expected:
 //   verdicts <one 0/1 per item>
-//   refused <0/1>
+//   refused <0: no, 1: past the count, 2: below the σ>
 //   m N S SS IN_ALARM
-//   q MEAN VAR UP DOWN Y SEEN ALARM
+//   q MEAN VAR UP DOWN Y SEEN ALARM LOW
 // and on stderr the clocks, and each wait of the host before an item
 // ("wait ITEM CLOCKS"): the clocks the epoch control held the items back.
 #include "VmkTsDetect.h"
@@ -107,11 +107,11 @@ int main(int argc, char** argv) {
   const uint32_t* w = m.m.data();
   printf("m %s %s %s %s\n", dec(getBits(w, 187, 31, false)).c_str(), dec(getBits(w, 124, 63, true)).c_str(),
          dec(getBits(w, 31, 93, false)).c_str(), dec(getBits(w, 0, 31, false)).c_str());
-  // TsQState: mean 57 | var 71 | up 60 | down 60 | y 61 | seen 9 | alarm 1
+  // TsQState: mean 57 | var 71 | up 60 | down 60 | y 61 | seen 9 | alarm 1 | low 1
   const uint32_t* q = m.q.data();
-  printf("q %s %s %s %s %s %s %d\n", dec(getBits(q, 262, 57, true)).c_str(), dec(getBits(q, 191, 71, false)).c_str(),
-         dec(getBits(q, 131, 60, false)).c_str(), dec(getBits(q, 71, 60, false)).c_str(),
-         dec(getBits(q, 10, 61, false)).c_str(), dec(getBits(q, 1, 9, false)).c_str(), int(q[0] & 1));
+  printf("q %s %s %s %s %s %s %d %d\n", dec(getBits(q, 263, 57, true)).c_str(), dec(getBits(q, 192, 71, false)).c_str(),
+         dec(getBits(q, 132, 60, false)).c_str(), dec(getBits(q, 72, 60, false)).c_str(),
+         dec(getBits(q, 11, 61, false)).c_str(), dec(getBits(q, 2, 9, false)).c_str(), int((q[0] >> 1) & 1), int(q[0] & 1));
   fprintf(stderr, "clocks %ld items %zu waited %ld\n", clocks, put, waitTotal);
   return 0;
 }
