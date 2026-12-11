@@ -3,6 +3,7 @@
 //! Rust's f64 Q: how many items land in another histogram bin.
 //!
 //!   cargo run --release --example qfixed -- FILE... [--frac 16,20,24,28,32]
+//!   cargo run --release --example qfixed -- FILE... --circuit-view [--frac 40]
 //!   cargo run --release --example qfixed -- FILE --trace F PREFIX
 //!
 //! zscreen's verdict reads only the bounds from M, so Q (the EWMA mean and
@@ -23,7 +24,12 @@
 //! hw/tb/q_tb.cpp): PREFIX.in holds each item's x at 28 fraction bits
 //! (`x X`) and the points to read Q at (`q`), after each of the first 2,000
 //! items and at every epoch boundary; PREFIX.want holds Q there, as this
-//! mirror computes it at F fraction bits (`q MEAN VAR SEEN`).
+//! mirror computes it at F fraction bits (`q MEAN VAR SEEN`). At F = 40 it
+//! also writes the view's test (hw/bsv/ZScreenView.bsv, hw/tb/view_tb.cpp):
+//! PREFIX.vin holds M and Q at every epoch boundary (`v N S SS MEAN VAR
+//! SEEN`), PREFIX.vwant the view the circuit should build from them (`v LO
+//! HI MEAN INVVAR K`, by `view_circuit`). `--view-edges PREFIX` writes the
+//! same at the ends of every declared width instead.
 
 use bpu::driver::TextItem;
 use bpu::workloads::zscreen::{self, Sample, ZScreen};
@@ -52,9 +58,23 @@ fn advance_fixed(q: QFix, x: &Sample, f: u32) -> QFix {
 }
 
 /// The view's mean and scaled 1/var from a fixed Q, as the lane reads them.
-fn view_fixed(q: &QFix, f: u32) -> zscreen::View {
+/// With `circuit`, 1/var is the circuit's (`view_circuit`): ⌊2^(e+28)/V⌋,
+/// cut to 28 fraction bits; otherwise f64's 1/var, scaled as Rust's view.
+fn view_fixed(q: &QFix, f: u32, circuit: bool) -> zscreen::View {
     let mean28 = if f >= FX { q.mean >> (f - FX) } else { q.mean << (FX - f) };
     let mean = mean28 as f64 / (1u64 << FX) as f64;
+    if circuit {
+        if q.seen == 0 || q.var == 0 {
+            return zscreen::View { lo: 0, hi: 0, mean, inv_var: 0.0, k: 0 };
+        }
+        let v = q.var as u128;
+        let mut e = f % 2;
+        while (1u128 << e) < v {
+            e += 2;
+        }
+        let iv = (1u128 << (e + FX)) / v;
+        return zscreen::View { lo: 0, hi: 0, mean, inv_var: iv as f64 / (1u64 << FX) as f64, k: ((e as i32 - f as i32) / 2) as i8 };
+    }
     let var = q.var as f64 / 2f64.powi(f as i32);
     let inv = 1.0 / var;
     let (inv_var, k) = if q.seen > 0 && var > 0.0 && inv.is_finite() { zscreen::scale(inv) } else { (0.0, 0) };
@@ -79,8 +99,14 @@ fn main() {
         .map(|i| args[i + 1].split(',').map(|v| v.parse().unwrap()).collect())
         .unwrap_or_else(|| vec![16, 20, 24, 28, 32]);
     // --show F: print the first moved items at F fraction bits
+    // --circuit-view: 1/var as the circuit cuts it (view_circuit), not f64's
+    let circuit = args.iter().any(|a| a == "--circuit-view");
     let show: Option<u32> = args.iter().position(|a| a == "--show").map(|i| args[i + 1].parse().unwrap());
-    if let Some(i) = args.iter().position(|a| a == "--trace") {
+    if let Some(i) = args.iter().position(|a| a == "--view-edges") {
+        view_edges(&args[i + 1]);
+        return;
+    }
+        if let Some(i) = args.iter().position(|a| a == "--trace") {
         trace(&args[0], args[i + 1].parse().unwrap(), &args[i + 2]);
         return;
     }
@@ -107,7 +133,7 @@ fn main() {
             }
             let end = (at + len).min(items.len());
             let vr = view_f64(&q);
-            let vf: Vec<zscreen::View> = qf.iter().zip(&fracs).map(|(q, &f)| view_fixed(q, f)).collect();
+            let vf: Vec<zscreen::View> = qf.iter().zip(&fracs).map(|(q, &f)| view_fixed(q, f, circuit)).collect();
             for x in &items[at..end] {
                 let b = bin(&vr, x);
                 if let Some(b) = b {
@@ -154,17 +180,131 @@ fn trace(file: &str, f: u32, prefix: &str) {
         bounds.insert(at.min(items.len()));
     }
     let (mut inp, mut want) = (String::new(), String::new());
+    let (mut vin, mut vwant) = (String::new(), String::new());
     let mut q = QFix { mean: 0, var: 0, seen: 0 };
+    let (mut n, mut sum, mut sq) = (0u64, 0i128, 0i128);
+    view_line(&mut vin, &mut vwant, n, sum, sq, &q);
     for (i, x) in items.iter().enumerate() {
+        n += 1;
+        sum += x.fx as i128;
+        sq += x.fx as i128 * x.fx as i128;
         writeln!(inp, "x {}", (x.x * (1u64 << FX) as f64).round() as i128).unwrap();
         q = advance_fixed(q, x, f);
         if i < 2000 || bounds.contains(&(i + 1)) {
             inp.push_str("q\n");
             writeln!(want, "q {} {} {}", q.mean, q.var, (q.seen > 0) as u8).unwrap();
         }
+        if bounds.contains(&(i + 1)) && f == QF {
+            view_line(&mut vin, &mut vwant, n, sum, sq, &q);
+        }
+    }
+    if f == QF {
+        std::fs::write(format!("{prefix}.vin"), vin).unwrap();
+        std::fs::write(format!("{prefix}.vwant"), vwant).unwrap();
     }
     std::fs::write(format!("{prefix}.in"), inp).unwrap();
     std::fs::write(format!("{prefix}.want"), want).unwrap();
+}
+
+/// Q's fraction bits in the circuit (spec/bpu.md 3.6).
+const QF: u32 = 40;
+
+/// The view as the circuit builds it (hw/bsv/ZScreenView.bsv) from the
+/// stream's M and the fixed Q at QF fraction bits: the bounds by
+/// zscreen::exact_bounds; the mean at 28 fraction bits by a shift that
+/// floors; 1/var as ⌊2^(e+28)/V⌋, with V the variance at QF fraction bits
+/// and e = QF + 2k the least even e with 2^e >= V, so that 2^e/V is in
+/// [1, 4) and k is zscreen::scale's. (lo, hi, mean, invVar, k).
+fn view_circuit(n: u64, s: i128, ss: i128, q: &QFix) -> (i64, i64, i128, u128, i8) {
+    let (lo, hi) = zscreen::exact_bounds(n, s, ss).expect("n within EXACT_MAX_N");
+    let mean = q.mean >> (QF - FX);
+    if q.seen == 0 || q.var == 0 {
+        return (lo, hi, mean, 0, 0);
+    }
+    let v = q.var as u128;
+    let mut e = 0u32;
+    while (1u128 << e) < v {
+        e += 2;
+    }
+    (lo, hi, mean, (1u128 << (e + FX)) / v, ((e as i32 - QF as i32) / 2) as i8)
+}
+
+fn view_line(inp: &mut String, want: &mut String, n: u64, s: i128, ss: i128, q: &QFix) {
+    use std::fmt::Write;
+    writeln!(inp, "v {n} {s} {ss} {} {} {}", q.mean, q.var, (q.seen > 0) as u8).unwrap();
+    let (lo, hi, mean, iv, k) = view_circuit(n, s, ss, q);
+    writeln!(want, "v {lo} {hi} {mean} {iv} {k}").unwrap();
+}
+
+/// The view's test at the ends of every declared width: PREFIX.vin and
+/// PREFIX.vwant, as `--trace` writes them from data.
+fn view_edges(prefix: &str) {
+    let (mut inp, mut want) = (String::new(), String::new());
+    let top: i128 = 1 << 31; // |fx| <= 2^31
+    let nmax = zscreen::EXACT_MAX_N;
+    let q0 = QFix { mean: 0, var: 0, seen: 0 };
+    // M: n items of value a and m of value b
+    let mut ms: Vec<(u64, i128, i128)> = vec![(0, 0, 0)];
+    for &(n, a, m, b) in &[
+        (1u64, top, 0u64, 0i128),
+        (1, -top, 0, 0),
+        (nmax, top, 0, 0),
+        (nmax, -top, 0, 0),
+        (nmax / 2, top, nmax - nmax / 2, -top), // the widest spread: T near 2^127
+        (nmax / 2 + 1, top, nmax - nmax / 2 - 1, -top),
+        (nmax - 1, top, 1, -top),
+        (1, top, 1, -top),
+        (3, 5, 4, -7),
+        (1000, -1, 1, 2),
+        (nmax, 0, 0, 0),
+    ] {
+        let (n, m) = (n as i128, m as i128);
+        ms.push(((n + m) as u64, n * a + m * b, n * a * a + m * b * b));
+    }
+    let mut rng = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = move || {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        rng
+    };
+    for _ in 0..2000 {
+        // random items' sums: n items around a centre with some spread
+        let n = 1 + next() % nmax;
+        let c = (next() % (2 * top as u64)) as i128 - top;
+        let w = (next() % (1 << (next() % 32))) as i128;
+        let lo = (c - w).max(-top);
+        let hi = (c + w).min(top);
+        let (a, b) = (lo, hi);
+        let na = next() % (n + 1);
+        let (na, nb) = (na as i128, (n - na) as i128);
+        ms.push((n, na * a + nb * b, na * a * a + nb * b * b));
+    }
+    // Q: the variance at the ends of 31.40 and either side of powers of two
+    let qmax_mean: i128 = 1 << 55;
+    let mut qs = vec![q0, QFix { mean: -5, var: 0, seen: 1 }, QFix { mean: qmax_mean, var: 1, seen: 1 }, QFix { mean: -qmax_mean, var: (1 << 71) - 1, seen: 1 }];
+    for p in 0..71 {
+        for d in [-1i128, 0, 1] {
+            let v = (1i128 << p) + d;
+            if v > 0 && v < (1 << 71) {
+                qs.push(QFix { mean: -((1 << (p % 56)) + d), var: v, seen: 1 });
+            }
+        }
+    }
+    for _ in 0..2000 {
+        let v = ((next() as u128) << 64 | next() as u128) >> (57 + next() % 71);
+        let mean = ((next() as i64) >> 7) as i128; // |mean| <= 2^56, past the declared 2^55 too
+        qs.push(QFix { mean: mean.clamp(-qmax_mean, qmax_mean), var: v.max(1) as i128, seen: 1 });
+    }
+    for (i, &(n, s, ss)) in ms.iter().enumerate() {
+        view_line(&mut inp, &mut want, n, s, ss, &qs[i % qs.len()]);
+    }
+    for (i, q) in qs.iter().enumerate() {
+        let (n, s, ss) = ms[i % ms.len()];
+        view_line(&mut inp, &mut want, n, s, ss, q);
+    }
+    std::fs::write(format!("{prefix}.vin"), inp).unwrap();
+    std::fs::write(format!("{prefix}.vwant"), want).unwrap();
 }
 
 /// zscreen's advance, as production computes it (the engine keeps
