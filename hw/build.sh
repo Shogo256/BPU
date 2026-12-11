@@ -35,6 +35,13 @@ echo "ρ latencies $lo..$hi clocks: OUTQ $outq, INFLIGHT $inflight" >&2
 bsc -verilog -aggressive-conditions -D ROWS=$rows -D OUTQ=$outq -D INFLIGHT=$inflight -bdir "$out/bsv" -vdir "$out/bsv" -info-dir "$out/bsv" \
     -p "$here/bsv:+" -u "$here/bsv/ZScreenLaneTop.bsv"
 # zscreen's Q and view: registers and rules, no ρ program (bsv/ZScreenQ.bsv,
-# bsv/ZScreenView.bsv), the view also behind 32-bit ports (ZScreenViewTop)
-bsc -verilog -aggressive-conditions -bdir "$out/bsv" -vdir "$out/bsv" -info-dir "$out/bsv" \
-    -p "$here/bsv:+" -u "$here/bsv/ZScreenViewTop.bsv"
+# bsv/ZScreenView.bsv), the view also behind 32-bit ports (ZScreenViewTop);
+# and zscreen end to end (bsv/ZScreen.bsv, behind 32-bit ports in ZScreenTop). EPOCH and EXACT_MAX_N may be
+# lowered for a test build, to reach many boundaries and the refusal.
+defs="-D ROWS=$rows -D OUTQ=$outq -D INFLIGHT=$inflight"
+[ -n "${EPOCH:-}" ] && defs="$defs -D EPOCH=$EPOCH"
+[ -n "${EXACT_MAX_N:-}" ] && defs="$defs -D EXACT_MAX_N=$EXACT_MAX_N"
+for top in ZScreenViewTop ZScreenTop; do
+  bsc -verilog -aggressive-conditions $defs -bdir "$out/bsv" -vdir "$out/bsv" -info-dir "$out/bsv" \
+      -p "$here/bsv:+" -u "$here/bsv/$top.bsv"
+done

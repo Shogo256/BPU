@@ -33,7 +33,12 @@ typedef UInt#(31) N;
 typedef Int#(63) S;
 typedef UInt#(93) SS;
 
-Integer exactMaxN = 1518500249;
+// zscreen's declared count; a test build may lower it (-D EXACT_MAX_N=L,
+// bench/zcircuit.rs --limit L) to reach the refusal in simulation
+`ifndef EXACT_MAX_N
+`define EXACT_MAX_N 1518500249
+`endif
+Integer exactMaxN = `EXACT_MAX_N;
 Integer noBound = 1099511627776;   // 2^40
 
 interface ZScreenView;

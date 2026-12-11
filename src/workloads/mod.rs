@@ -6,3 +6,4 @@ pub mod topk;
 pub mod tsdetect;
 pub mod zscreen;
 pub mod zscreen_rho;
+pub mod zscreen_circuit;

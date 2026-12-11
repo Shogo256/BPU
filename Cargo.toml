@@ -38,3 +38,7 @@ path = "bench/bulk.rs"
 [[example]]
 name = "qfixed"
 path = "bench/qfixed.rs"
+
+[[example]]
+name = "zcircuit"
+path = "bench/zcircuit.rs"

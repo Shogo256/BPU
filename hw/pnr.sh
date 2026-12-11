@@ -10,8 +10,11 @@ lib=$(dirname "$(readlink -f "$(which bsc)")")/../lib/Verilog
 cd "$out"
 # Q=1: zscreen's Q alone (mkZScreenQ, its ports 64 bits in and 129 out)
 # VIEW=1: zscreen's view behind its 32-bit ports (mkZScreenViewTop)
+# ALL=1: zscreen end to end behind its 32-bit ports (mkZScreenTop)
 if [ "${Q:-0}" = 1 ]; then
   yosys -p "read_verilog -DBSV_NO_INITIAL_BLOCKS bsv/mkZScreenQ.v; synth_ecp5 -top mkZScreenQ -json top.json" > pnr_synth.log 2>&1
+elif [ "${ALL:-0}" = 1 ]; then
+  yosys -p "read_verilog -DBSV_NO_INITIAL_BLOCKS $lib/SizedFIFO.v; read_verilog -sv $(ls rho/rho_*.sv | tr '\n' ' '); read_verilog -DBSV_NO_INITIAL_BLOCKS bsv/mkZScreenLane.v bsv/mkZScreenQ.v bsv/mkZScreenView.v bsv/mkZScreen.v bsv/mkZScreenTop.v; synth_ecp5 -top mkZScreenTop -noflatten -json top.json; tee -o all_stat.txt stat" > pnr_synth.log 2>&1
 elif [ "${VIEW:-0}" = 1 ]; then
   yosys -p "read_verilog -DBSV_NO_INITIAL_BLOCKS bsv/mkZScreenView.v bsv/mkZScreenViewTop.v; synth_ecp5 -top mkZScreenViewTop -noflatten -json top.json; tee -o view_stat.txt stat" > pnr_synth.log 2>&1
 else

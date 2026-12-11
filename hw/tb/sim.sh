@@ -9,8 +9,11 @@ cd "$out"
 # TOP=1: the lane behind its 32-bit ports (bsv/ZScreenLaneTop.bsv)
 # Q=1: zscreen's Q alone (bsv/ZScreenQ.bsv), fed by `qfixed --trace`
 # VIEW=1: zscreen's view alone (bsv/ZScreenView.bsv), fed the same way
+# ZS=1: zscreen end to end (bsv/ZScreen.bsv), fed by `zcircuit --trace`
 asserts=
 if [ "${Q:-0}" = 1 ]; then top=mkZScreenQ; tb=q_tb;
+elif [ "${ZS:-0}" = 1 ]; then top=mkZScreen; tb=zs_tb   # zscreen end to end
+  asserts=--no-assert-case
 elif [ "${VIEW:-0}" = 1 ]; then top=mkZScreenView; tb=view_tb
   # the testbench holds EN_start through the clock edge, so bsc's
   # parallel_case checks see the new phase and the old enable together for
