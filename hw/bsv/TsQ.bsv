@@ -8,7 +8,9 @@
 // products each. A language does not shorten that (spec/open.md OPEN-6),
 // so here it is a multi-cycle machine with one multiplier: each clock
 // takes the product of the operands the clock before set, and sets the
-// next. An item takes 11 clocks: put, σ, α·d, α·d², (1-α)·(var + α·d²),
+// next; no comparison runs on behind a product in the same clock. An item
+// takes 11 clocks: put, σ, α·d (with the CUSUMs and the alarm from the σ
+// held), α·d², (1-α)·(var + α·d²),
 // and 3 for each Newton step (v·y, v·y², y·(1.5 - t/2)); a reseed of y,
 // outside warm-up rare, adds 2.
 //
@@ -71,6 +73,7 @@ module mkTsQ(TsQ);
   Reg#(W) d <- mkReg(0);
   Reg#(W) alpha <- mkReg(0);
   Reg#(W) ad <- mkReg(0);
+  Reg#(W) sigmaR <- mkReg(0);
   Reg#(Bool) alarmN <- mkReg(False);
   Reg#(W) yc <- mkReg(0);
   Reg#(Bool) second <- mkReg(False);
@@ -87,9 +90,18 @@ module mkTsQ(TsQ);
     endaction
   endfunction
 
-  // σ = var·y: the CUSUMs and the alarm
+  // σ = var·y, held a clock, so that no comparison runs on behind the
+  // product; the clock after compares while the multiplier takes α·d
   rule sig (ph == Sig);
-    W sigma = pr;
+    sigmaR <= pr;
+    mA <= alpha;
+    mB <= d;
+    ph <= Ad;
+  endrule
+
+  // the CUSUMs and the alarm from the σ held, and α·d from the multiplier
+  rule adr (ph == Ad);
+    W sigma = sigmaR;
     W slack = sigma >> 1;
     W cap = sigma << 4;
     W u = unpack(zeroExtend(pack(up))) + d - slack;
@@ -102,12 +114,6 @@ module mkTsQ(TsQ);
     up <= unpack(truncate(pack(un)));
     down <= unpack(truncate(pack(dn)));
     alarmN <= a;
-    mA <= alpha;
-    mB <= d;
-    ph <= Ad;
-  endrule
-
-  rule adr (ph == Ad);
     ad <= pr;
     mA <= pr;
     mB <= d;
