@@ -4,6 +4,8 @@
 //!
 //!   cargo run --release --example tsfixed -- FILE... [--frac 24,28,32,40]
 //!   cargo run --release --example tsfixed -- FILE --trace PREFIX
+//!   cargo run --release --example tsfixed -- FILE... --widths
+//!   cargo run --release --example tsfixed -- FILE... --frac 40 --mant M
 //!
 //! tsdetect's verdict reads only the alarm, which Q makes, so here the fixed
 //! point reaches the verdicts themselves (zscreen's Q reached only its
@@ -53,6 +55,42 @@ struct Stats {
     reseeds: u64,
     max_err: f64,
     errs: Vec<f64>,
+    /// The most bits each product's operands took (magnitude, without the
+    /// sign), by product: σ, α·d, α·d², (1-α)·(var + α·d²), v·y, v·y²,
+    /// y·(1.5 - t/2) (the last three for both Newton steps).
+    ops: [[u32; 2]; 7],
+}
+
+const OPS: [&str; 7] = ["σ = var·y", "α·d", "α·d·d", "(1-α)·(var+α·d²)", "v·y", "v·y·y", "y·(1.5-t/2)"];
+
+/// `--mant M`: each product's operands keep only their top M significant
+/// bits (cut toward zero), as a multiplier M bits wide over a mantissa
+/// would see them. 0: whole.
+/// Measured and not taken: a circuit over 30-bit mantissas fell from 31.4
+/// to 13.6 MHz (spec/open.md DESIGN-8 実測 15).
+static MANT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+fn cut(v: i128) -> i128 {
+    let m = MANT.load(std::sync::atomic::Ordering::Relaxed);
+    let bits = 128 - v.unsigned_abs().leading_zeros();
+    if m == 0 || bits <= m {
+        return v;
+    }
+    let sh = bits - m;
+    let a = (v.unsigned_abs() >> sh << sh) as i128;
+    if v < 0 {
+        -a
+    } else {
+        a
+    }
+}
+
+/// mul, noting the operands' widths under product k.
+fn mul_k(a: i128, b: i128, f: u32, st: &mut Stats, k: usize) -> i128 {
+    let bits = |v: i128| 128 - v.unsigned_abs().leading_zeros();
+    st.ops[k][0] = st.ops[k][0].max(bits(a));
+    st.ops[k][1] = st.ops[k][1].max(bits(b));
+    mul(cut(a), cut(b), f)
 }
 
 /// a·b at f fraction bits, floored. Within the declared widths the
@@ -68,7 +106,7 @@ fn newton(v: i128, y: i128, f: u32, st: &mut Stats) -> i128 {
         return 0;
     }
     let one = 1i128 << f;
-    let t = mul(mul(v, y, f), y, f);
+    let t = { let a = mul_k(v, y, f, st, 4); mul_k(a, y, f, st, 5) };
     let (y, t) = if t > one / 4 && t < one * 9 / 4 {
         (y, t)
     } else {
@@ -77,10 +115,11 @@ fn newton(v: i128, y: i128, f: u32, st: &mut Stats) -> i128 {
         let e = (128 - v.leading_zeros()) as i32 - 1 - f as i32;
         let s = (e + 1).div_euclid(2); // ⌈e/2⌉
         let y = if f as i32 - s >= 0 { one >> s.max(0) << (-s).max(0) } else { 0 };
-        (y, mul(mul(v, y, f), y, f))
+        let a = mul_k(v, y, f, st, 4);
+        (y, mul_k(a, y, f, st, 5))
     };
     // y·(1.5 − t/2)
-    mul(y, one + one / 2 - t / 2, f)
+    mul_k(y, one + one / 2 - t / 2, f, st, 6)
 }
 
 fn advance_fixed(q: Fix, x: &Sample, f: u32, recip: &[i128], st: &mut Stats) -> Fix {
@@ -91,7 +130,7 @@ fn advance_fixed(q: Fix, x: &Sample, f: u32, recip: &[i128], st: &mut Stats) -> 
     }
     let alpha = recip[(q.seen as usize).min(tsdetect::SPAN - 1)];
     let d = xf - q.mean;
-    let sigma = mul(q.var, q.y, f);
+    let sigma = mul_k(q.var, q.y, f, st, 0);
     let slack = sigma >> 1; // K = 1/2
     let cap = sigma << 4; // CAP = 16
     let up = (q.up + d - slack).max(0).min(cap);
@@ -104,9 +143,10 @@ fn advance_fixed(q: Fix, x: &Sample, f: u32, recip: &[i128], st: &mut Stats) -> 
     let (mean, var) = if alarm {
         (q.mean, q.var)
     } else {
-        let ad = mul(alpha, d, f);
+        let ad = mul_k(alpha, d, f, st, 1);
         let one = 1i128 << f;
-        (q.mean + ad, mul(one - alpha, q.var + mul(ad, d, f), f))
+        let add = mul_k(ad, d, f, st, 2);
+        (q.mean + ad, mul_k(one - alpha, q.var + add, f, st, 3))
     };
     let y = newton(var, newton(var, q.y, f, st), f, st);
     if q.seen >= tsdetect::WARMUP && var > 0 {
@@ -150,12 +190,38 @@ fn main() {
         .position(|a| a == "--frac")
         .map(|i| args[i + 1].split(',').map(|v| v.parse().unwrap()).collect())
         .unwrap_or_else(|| vec![24, 28, 32, 40]);
+    // whole operands, as the circuit takes them, unless told otherwise
+    let mant = args.iter().position(|a| a == "--mant").map(|i| args[i + 1].parse().unwrap());
+    MANT.store(mant.unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
+    if args.iter().any(|a| a == "--widths") {
+        let f = 40;
+        let recip: Vec<i128> = (0..tsdetect::SPAN).map(|i| ((1u128 << f) as f64 / (i as f64 + 1.0)).round() as i128).collect();
+        let mut all = [[0u32; 2]; 7];
+        for file in args.iter().filter(|a| !a.starts_with("--")) {
+            let text = std::fs::read_to_string(file).unwrap();
+            let mut st = Stats::default();
+            let mut q = Fix::default();
+            for l in text.lines().filter(|l| !l.trim().is_empty()) {
+                q = advance_fixed(q, &Sample::parse(l).unwrap(), f, &recip, &mut st);
+            }
+            let row: Vec<String> = st.ops.iter().map(|o| format!("{}×{}", o[0], o[1])).collect();
+            println!("{file}: {}", row.join("  "));
+            for (a, o) in all.iter_mut().zip(st.ops) {
+                a[0] = a[0].max(o[0]);
+                a[1] = a[1].max(o[1]);
+            }
+        }
+        for (name, o) in OPS.iter().zip(all) {
+            println!("  {name:>18}: {} × {} bits", o[0], o[1]);
+        }
+        return;
+    }
     if let Some(i) = args.iter().position(|a| a == "--trace") {
         trace(&args[0], &args[i + 1]);
         return;
     }
     let files: Vec<&String> =
-        args.iter().enumerate().filter(|(i, a)| !a.starts_with("--") && (*i == 0 || args[i - 1] != "--frac")).map(|(_, a)| a).collect();
+        args.iter().enumerate().filter(|(i, a)| !a.starts_with("--") && (*i == 0 || (args[i - 1] != "--frac" && args[i - 1] != "--mant"))).map(|(_, a)| a).collect();
     for file in files {
         let text = std::fs::read_to_string(file).unwrap();
         let items: Vec<Sample> = text.lines().filter(|l| !l.trim().is_empty()).map(|l| Sample::parse(l).unwrap()).collect();
