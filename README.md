@@ -69,7 +69,7 @@ Each workload also **declares** what it handles (value range, the smallest σ, t
 - Compute statistics over data flowing past: per-key count, mean, standard deviation, min and max; histograms.
 - Narrow candidates for heavy downstream work (keep what could be in the top K).
 - Detect anomalous stretches in a time series (a CUSUM against an online baseline).
-- Run the same program in software and as a circuit and get the same results, checked bit for bit.
+- Run each workload in software and as a circuit and get the same results, checked bit for bit against the software (output by output: the f64 code or a fixed-point model written with the circuit's formulas).
 
 **Cannot:**
 
@@ -92,10 +92,10 @@ Wherever data keeps arriving and only a fixed amount can be held:
 
 | Area | Use | Why a BPU |
 |---|---|---|
-| Satellites | Choosing on orbit what to send down | Memory, power and downlink are fixed; no dynamic allocation after start-up; small state is cheap to make redundant |
+| Satellites | Choosing on orbit what to send down | Memory, power and downlink are fixed; the circuit allocates nothing after start-up (the software reuses one bulk buffer, but still allocates a line per item as it reads text); small state is cheap to make redundant |
 | Finance | Risk metrics and anomalous orders over trade and order-book streams | The worst-case time is known in advance |
-| Telecommunications | Flow analysis, extracting anomalous flows | The same program compiles from ρ to an FPGA circuit |
-| Manufacturing | Anomaly detection on sensor streams | Fits standards that forbid dynamic allocation |
+| Telecommunications | Flow analysis, extracting anomalous flows | Where the per-item M side is written in ρ (zscreen's), one source compiles to a CPU kernel and to an FPGA circuit; Q and control are written in Bluespec, and the circuit is checked against the software |
+| Manufacturing | Anomaly detection on sensor streams | The circuit fits standards that forbid dynamic allocation (the software does not: it allocates a line per item as it reads text) |
 | Observation | Front-end filters for astronomy and particle physics | The decision to discard is made the moment data leaves the instrument |
 
 ## Status
