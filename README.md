@@ -5,37 +5,37 @@
        └─────┘
 ```
 
-**BOUNDED PROCESSING UNIT** — 有界状態ストリーム処理（BSS）の計算モデルと、その実行ユニット。
+**BOUNDED PROCESSING UNIT**: the Bounded-State Stream (BSS) model of computation, and a unit that runs it.
 
-総入力データ量が増えても、処理に必要な常駐メモリが増えない計算の形式を定義し、それを型とハードウェア構造によって強制する。
+It defines a form of computation whose resident memory does not grow as the total input grows, and enforces that form through types and hardware structure.
 
 ```
-M = D / N + R      D: 総入力データ量  N: バルク分割数  R: 常駐状態（コンパイル時定数）
+M = D / N + R      D: total input   N: number of bulks   R: resident state (a compile-time constant)
 ```
 
-## 構成
+## Layout
 
-| パス | 内容 |
+| Path | Contents |
 |---|---|
-| [spec/bss.md](spec/bss.md) | 計算モデルの定義 |
-| [spec/bpu.md](spec/bpu.md) | ユニット仕様（メモリモデル、演算セット、不変条件、検証、ロードマップ） |
-| [spec/open.md](spec/open.md) | 未決定項目と実測ログ |
-| `rho/` | ρ サブセットの定義と、BSS のソース |
-| `src/` | 局所的な Rust（CLI、入力アダプタ） |
-| `rtl/` | Bluespec |
-| `proof/` | SPARK / SMT |
-| `tests/` | Python（プロパティテスト、合成レポート検証） |
-| `bench/` | ワークロード 4 本（OPEN-1〜5 の実測対象） |
+| [spec/bss.md](spec/bss.md) | The computation model |
+| [spec/bpu.md](spec/bpu.md) | The unit: memory model, operation set, invariants, verification, roadmap |
+| [spec/open.md](spec/open.md) | Open questions, design issues and the measurement log |
+| `src/` | The Rust core (the `Bss` trait and the engine), the CLI, and the four workloads with their fixed-point circuit models |
+| `rho/` | The M side of zscreen as a ρ kernel (the `rho` feature) |
+| `hw/` | The circuits: Bluespec control (`hw/bsv/`), ρ programs compiled to circuits (`hw/rho/`), Verilator testbenches (`hw/tb/`), and the build, synthesis and place-and-route scripts |
+| `tests/` | Rust tests: the BSS invariants, lanes, and software against the circuit models |
+| `bench/` | Measurement programs; each one's use is in its header and in the reproduction notes of [spec/open.md](spec/open.md) |
+| `rtl/`, `proof/` | Empty: reserved |
 
-## 開発環境
+## Development environment
 
 ```bash
-nix develop        # または nix-shell
+nix develop        # or nix-shell
 ```
 
-ρ（[Rho_Lang](https://github.com/Shogo256/Rho_Lang)）は別リポジトリの成果物として扱う。
+ρ ([Rho_Lang](https://github.com/Shogo256/Rho_Lang)) is treated as the product of a separate repository.
 
-## 使い方
+## Use
 
 ```bash
 cargo build --release
@@ -44,17 +44,19 @@ cargo build --release
 cargo test
 ```
 
-M 側を ρ カーネルで動かすには `rho` フィーチャを付ける。`rhoc` は `$RHOC` か PATH から取る。
+To run the M side as the ρ kernel, build with the `rho` feature. `rhoc` is taken from `$RHOC` or PATH.
 
 ```bash
 RHOC=/path/to/rhoc cargo build --release --features rho
 RHOC=/path/to/rhoc cargo test --features rho
 ```
 
-## 現在の段階
+The circuits are built and simulated in the development shell with `hw/build.sh` and `hw/tb/sim.sh`, and placed on an ECP5 with `hw/pnr.sh`; the steps for each measurement are in [spec/open.md](spec/open.md).
 
-F-0 完了。F-1 進行中: Rust の BSS 核（`Bss` トレイト、エポック境界で View を凍結し Q のチェーンを固定する `Engine::step`、INV-1 のコンパイル時アサート）、バルク駆動、CLI、最初のワークロード `zscreen`。M 側の ρ カーネル（`rho/zscreen.rho`）と、Rust の参照実装との差動テスト。
+## Status
 
-## ライセンス
+F-3 (RTL and differential verification): all four workloads (zscreen, tsdetect, topk, aggregate) run end to end as circuits, and each is checked against the software, with what it matched stated per output ([spec/bpu.md](spec/bpu.md) 12).
 
-AGPL-3.0 と商用のデュアルライセンス。[NOTICE](NOTICE) を参照。
+## License
+
+AGPL-3.0 and a commercial license (dual licensing). See [NOTICE](NOTICE).

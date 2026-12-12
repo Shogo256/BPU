@@ -69,7 +69,7 @@ const OPS: [&str; 7] = ["σ = var·y", "α·d", "α·d·d", "(1-α)·(var+α·d�
 /// bits (cut toward zero), as a multiplier M bits wide over a mantissa
 /// would see them. 0: whole.
 /// Measured and not taken: a circuit over 30-bit mantissas fell from 31.4
-/// to 13.6 MHz (spec/open.md DESIGN-8 実測 15).
+/// to 13.6 MHz (spec/open.md DESIGN-8 Measurement 15).
 static MANT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 fn cut(v: i128) -> i128 {

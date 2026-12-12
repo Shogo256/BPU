@@ -7,7 +7,7 @@
 //
 // M is a table of 64 rows, one per key, 352 bits a row. It is kept in one
 // of two places, chosen at build time (spec/open.md OPEN-1, DESIGN-8
-// 実測 18):
+// Measurement 18):
 //   block RAM (the default): a row is read a clock after its address is given.
 //     An item's row is read at the clock edge where the item before it is
 //     written, so when the two share a key the read gets the row before that
@@ -19,13 +19,13 @@
 //   registers (AGG_FF): a row is read and written in the same clock, so an
 //     item never sees a stale row; but choosing one row of 64 is wide, and
 //     on the ECP5-85k routing did not converge in three tries, varying the
-//     seed and the router (spec/open.md DESIGN-8 実測 18); that is not
+//     seed and the router (spec/open.md DESIGN-8 Measurement 18); that is not
 //     proof that it cannot.
 // The forwarding needs no check that a row was written at the last edge:
 // lastS is always the row last written to lastK (a later write to that key
 // updates both), so forwarding it whenever the keys match is right; before
 // any write, the key is not seen and the row read is not used. lastV is
-// kept, though it cannot be observed (DESIGN-8 実測 18).
+// kept, though it cannot be observed (DESIGN-8 Measurement 18).
 // Whether a row was ever written is kept apart, a bit per key in registers,
 // so the table needs no initial contents: a key not yet seen takes the item
 // as its first.

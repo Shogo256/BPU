@@ -1,109 +1,109 @@
-# 未決定項目と実測ログ
+# Undecided items and measurement logs
 
-> 出典: BPU / BSS 開発仕様書 v0.1 6 章の生きた版。実測が取れるたびに追記し、決定した項目は根拠となった数値とともに [bpu.md](bpu.md) へ移す。
+> Source: the living version of chapter 6 of the BPU / BSS development specification v0.1. An addendum is made each time a measurement is taken, and decided items are moved to [bpu.md](bpu.md) together with the numbers that served as their grounds.
 >
-> 以下の項目は設計時に決めない。実装を進めながら実測を取り、記載の判断基準に従って決定する。先に数値を決めても根拠を持たないためである。
+> The items below are not decided at design time. Measurements are taken as implementation proceeds, and each is decided according to the stated criterion. Numbers decided in advance would have no grounds.
 
-## OPEN-1 : R の上限値 — 決定（2026-12-11、[bpu.md](bpu.md) 3.1 へ移した）。F-2 では決まらず F-3 へ持ち越していた（2026-12-10）
+## OPEN-1 : Upper limit of R — Decided (2026-12-11, moved to [bpu.md](bpu.md) 3.1). Not decided in F-2 and carried over to F-3 (2026-12-10)
 
-- **何を決めるか**: BPU が許容する状態 S の最大バイト数。
-- **なぜ先に決めないか**: 必要な状態量はワークロードによって異なる。分布を知らずに上限を切ると、過大なら面積を無駄にし、過小なら対象を狭める。
-- **測定方法**: 性質の異なるワークロードを最低 4 本実装し、それぞれが必要とする R を記録する。最低限 (a) 集計のみ、(b) 統計量つきスクリーニング、(c) 時系列の異常検知、(d) 上位 K 件抽出 を含める。
-- **判断基準**: 実測値の分布を見て、最大値を上回るキリのよい 2 の冪に切る。ただし FPGA のブロック RAM 1 個の容量を超えない範囲を優先する。ブロック RAM 1 個の容量はデバイスによって異なる（下の整理を参照）。超える場合は、超過するワークロードを対象外とするか上限を上げるかを、面積コストと引き換えに判断する。
-- **測定対象**: R そのものではなく、内訳 |M| + |Q| + |View| を記録する（DESIGN-4）。特に View が小さいまま保てるか、M のほとんどを読むワークロードが出るかを見る。|View| はレーンに配る値の大きさであり、ハードウェア構造（配線・複製レジスタの面積とタイミング）に直結する。
-- **見方**: |View| / |M| の比だけでなく、**View が読んでいるのが集計の結果（平均・分散・分位点のような少数のスカラ）か、集計の中身そのもの（ビン、表の行）か** を記録する。ヒストグラムやカウンタのような集計専用の構造は判定に使われないのが自然であり、View が M の大部分を、特に中身を読むワークロードは「M に判定用の値と集計用の値が混在している」兆候でありうる。その場合は M をさらに分けるか、`view` で要約する余地を検討する。
-- **実測ログ**:
+- **What to decide**: The maximum number of bytes of state S that the BPU allows.
+- **Why not decide first**: The amount of state needed differs by workload. Setting a limit without knowing the distribution wastes area if too large and narrows the scope if too small.
+- **Method**: Implement at least 4 workloads of different character and record the R each needs. At minimum include (a) aggregation only, (b) screening with statistics, (c) time-series anomaly detection, (d) top-K extraction.
+- **Criterion**: Look at the distribution of measured values and cut at a round power of 2 above the maximum. However, prefer staying within the capacity of one FPGA block RAM. The capacity of one block RAM differs by device (see the summary below). If exceeded, decide, weighed against the area cost, whether to exclude the exceeding workload or raise the limit.
+- **What is measured**: Record not R itself but its breakdown |M| + |Q| + |View| (DESIGN-4). In particular, see whether View can be kept small, and whether a workload appears that reads most of M. |View| is the size of the value distributed to the lanes, and maps directly to hardware structure (area and timing of wiring and replicated registers).
+- **How to read it**: Record not only the ratio |View| / |M| but also **whether what View reads is the result of aggregation (a few scalars such as mean, variance, quantiles) or the contents of the aggregation itself (bins, table rows)**. It is natural for aggregation-only structures such as histograms and counters not to be used for the verdict, and a workload whose View reads most of M, especially its contents, may be a sign that "M mixes values for the verdict with values for aggregation". In that case, consider splitting M further, or room to summarize it in `view`.
+- **Measurement log**:
 
-  | 日付 | ワークロード | 種別 | \|M\| | \|Q\| | \|View\| | R | View が読む M の割合 | View が読むのは集計の結果か中身か | 備考 |
+  | Date | Workload | Kind | \|M\| | \|Q\| | \|View\| | R | Share of M that View reads | Does View read the result of aggregation or its contents | Notes |
   |---|---|---|---|---|---|---|---|---|---|
-  | 2026-12-09 | `zscreen` | (b) 統計量つきスクリーニング | 320 | 24 | 64 | 408 | 40 / 320 B（n・S・SS。ヒストグラム・最小・最大は読まない） | 結果。平均・分散を導く少数のスカラ（十分統計量）だけを読み、ビンそのものは読まない | i128 の境界合わせを含む。合成データのみ |
-  | 2026-12-09 | `zscreen`（DESIGN-5 以降） | 同上 | 320 | 24 | 32 | 376 | View は M を直接持たない。n・S・SS から `view` が導く整数の境界 2 つ（lo, hi）だけ | 結果。さらに一段要約され、判定の閾値そのものになった | 判定は要素あたり比較 2 回。境界は i128 で正確 |
-  | 2026-12-11 | `zscreen`（尺度 k 以降） | 同上 | 320 | 24 | 40 | 384 | lo, hi に加え、mean と 1/var·4ᵏ と k。View は M を直接持たない | 結果 | k は回路が 1/var の有効桁を保つための尺度（DESIGN-8）。判定と記録は変わらない |
-  | 2026-12-09 | `tsdetect` | (c) 時系列の異常検知 | 48 | 48 | 1 | 97 | 0 / 48 B（View は M を読まない。Q の警報状態 1 ビットだけ） | 結果。ただし M ではなく Q の結果。判定に効くのは状態機械の現在値で、集計ではない | 状態機械は Q に落ち、Q は 48 B に収まった。2 段のニュートン反復を入れた後は Q 56 B、R 105 B（OPEN-2） |
-  | 2026-12-09 | `topk` | (d) 上位 K 件抽出（K=32） | 272 | 0 | 8 | 280 | 8 / 272 B（K 番目の値 1 つ） | 結果。上位 K の表そのものではなく、そこから導く閾値 1 つ | すべて M に落ち、Q は空（`()`）。判定は比較 1 回 |
-  | 2026-12-09 | `aggregate` | (a) 集計のみ（キー 64 種） | 4096 | 0 | 0 | 4096 | 0 / 4096 B（判定が無い） | どちらも読まない。集計の中身は最後の `finalize` だけが読む | M はキーごとの可換モノイドの直積。R はキー数に比例し、64 は根拠のない置き値 |
-  | 2026-12-11 | `aggregate`（回路） | 同上 | 2816 | 0 | 0 | 2816 | 0（判定が無い） | 同上 | 回路の行は 352 ビット（i128 の境界合わせが無い）で、ほかに見たかのビットが 64。EBR 10 個（容量で数えれば 2 個）。DESIGN-8 実測 18 |
+  | 2026-12-09 | `zscreen` | (b) screening with statistics | 320 | 24 | 64 | 408 | 40 / 320 B (n, S, SS. Does not read the histogram, minimum, maximum) | Result. Reads only the few scalars from which mean and variance are derived (sufficient statistics), not the bins themselves | Includes i128 alignment. Synthetic data only |
+  | 2026-12-09 | `zscreen` (from DESIGN-5) | Same as above | 320 | 24 | 32 | 376 | View does not hold M directly. Only the 2 integer bounds (lo, hi) that `view` derives from n, S, SS | Result. Summarized one step further, becoming the verdict's threshold itself | The verdict is 2 comparisons per element. The bounds are exact in i128 |
+  | 2026-12-11 | `zscreen` (from scale k) | Same as above | 320 | 24 | 40 | 384 | lo, hi, plus mean, 1/var·4ᵏ and k. View does not hold M directly | Result | k is a scale for the circuit to keep the significant digits of 1/var (DESIGN-8). The verdict and record do not change |
+  | 2026-12-09 | `tsdetect` | (c) time-series anomaly detection | 48 | 48 | 1 | 97 | 0 / 48 B (View does not read M. Only the 1-bit alarm state of Q) | Result. But a result of Q, not M. What drives the verdict is the current value of the state machine, not an aggregate | The state machine landed in Q, and Q fit in 48 B. After adding 2 steps of Newton iteration, Q is 56 B, R 105 B (OPEN-2) |
+  | 2026-12-09 | `topk` | (d) top-K extraction (K=32) | 272 | 0 | 8 | 280 | 8 / 272 B (one value, the K-th) | Result. Not the top-K table itself, but one threshold derived from it | Everything landed in M, and Q is empty (`()`). The verdict is 1 comparison |
+  | 2026-12-09 | `aggregate` | (a) aggregation only (64 keys) | 4096 | 0 | 0 | 4096 | 0 / 4096 B (no verdict) | Reads neither. Only the final `finalize` reads the contents of the aggregation | M is a direct product of commutative monoids per key. R is proportional to the number of keys, and 64 is a placeholder value with no grounds |
+  | 2026-12-11 | `aggregate` (circuit) | Same as above | 2816 | 0 | 0 | 2816 | 0 (no verdict) | Same as above | A row of the circuit is 352 bits (no i128 alignment), plus 64 seen bits. 10 EBRs (2 if counted by capacity). DESIGN-8 Measurement 18 |
 
-  4 本揃った時点の整理（2026-12-09）:
-  - R は 97〜4096 B。最大は `aggregate` だが、その R はキー数 KEYS（根拠のない置き値 64）に比例する。**R の上限を決めているのはワークロードの性質ではなく、型パラメータの置き値**である。判断基準（最大値を上回るキリのよい 2 の冪、ただし FPGA のブロック RAM 1 個を超えない範囲を優先）をそのまま当てると、最大値 4096 B を上回る 2 の冪は 8192 B で、Xilinx の 36 Kbit のブロック RAM 1 個（データ 32 Kbit = 4096 B）を超える。上限は、キー数のような型パラメータの値を後段・用途が決めてから決まる。**OPEN-1 は 4 本の実測だけでは決まらない。**
-  - View が読む M の割合は 0〜13%（zscreen 40/320 B は DESIGN-5 以前、topk 8/272 B、tsdetect と aggregate は 0）。4 本とも、View が読むのは **集計の結果（閾値・状態の 1 値）であり、集計の中身ではない**。集計専用の構造（ヒストグラム、上位 K の表、キーごとの統計）は判定に使われず、`finalize` か後段のためにある。「中身を読む View は M の設計上の兆候」という見方に反する例は、まだ出ていない。
-  - 判定に効く値の出所: M から導く 2 本（zscreen、topk）、Q の現在値 1 本（tsdetect）、判定なし 1 本（aggregate）。
-- **F-2 を閉じる時点の結論（2026-12-10）: 持ち越す。** OPEN-1 は構造的に F-2 では決まらない。
-  - R の最大を決めているのは aggregate の KEYS = 64 で、これは用途が決めるパラメータの置き値である。ワークロードを何本足しても、置き値が置き値のままなら同じことになる。
-  - **ブロック RAM 1 個の容量はデバイスによって異なる**（2026-12-10 追記。いずれもデータシートの公称値で、F-3 の合成で確かめる）。Xilinx の 36 Kbit ブロック RAM はデータ 32 Kbit = 4096 B で、aggregate の M（4096 B）はちょうど 1 個に収まる。ECP5 の EBR は 18 Kbit で、データ 16 Kbit = 2048 B（18 ビット幅をすべて使えば 2304 B）なので、aggregate の M には 2 個要る。zscreen・tsdetect・topk（R は 105〜376 B）はどちらでも 1 個に収まる。したがって OPEN-1 の判断は、特定のデバイスの数字ではなく「デバイスによって変わる」という形で書くことになる。F-3 は ECP5 から始める（[bpu.md](bpu.md) 12 章）。
-  - 判断基準そのものが F-3 の情報を必要とする。基準は「ブロック RAM 1 個を超えない範囲を優先」だが、1 個に実際に何が収まるかは、合成して初めて実数で出る（データ幅と深さの組み方、M・Q・View の置き方、レーンごとの複製）。
-  - F-3 で合成した結果を見て、「R に上限を設ける」か、「ブロック RAM 1 個に収まる構成と、複数個を使う構成を分ける」かを判断する。
-- **F-3 での決定（2026-12-11）: R のバイト数では上限を切らない。ブロック RAM の個数を決めるのは、M の表の行の幅である。**
-  - 根拠は aggregate の実測（DESIGN-8 実測 18）。M は 64 行 × 352 ビット = 2,816 B で、ECP5 の EBR の容量（1 個 2,304 B）で数えれば 2 個に収まる。実際には 10 個使った。EBR 1 個の幅は 36 ビット（読むポートと書くポートが別の場合。両方のポートが書く形なら 18 ビット）までで、64 行の表は深さ 512 行のうち 64 行しか使わない。個数は ⌈行の幅 / 36⌉ = ⌈352 / 36⌉ = 10 で決まり、使われない深さの分だけ容量は空く。
-  - したがって、上の「判断基準」（R の最大を上回る 2 の冪、ただしブロック RAM 1 個の容量を超えない範囲）と、F-2 を閉じたときの「1 個に収まる構成と複数個を使う構成を分ける」は、どちらも **バイト数で数えている点で当たらない**。F-2 の時点でも「データ幅と深さの組み方」は合成しないと分からないと書いていたが、aggregate の M に EBR が 2 個要るという見積もりは容量で数えたもので、実際とは 5 倍違った。
-  - ECP5 では、EBR の個数は 1 つの表について ⌈行の幅 / 36⌉ × ⌈行数 / 512⌉ である（行数が 512 以下の表は、幅だけで決まる）。行数を増やしても 512 までは個数が変わらない。KEYS を 64 から 512 にしても EBR は 10 個のまま、というのは、この式から読める見立てで、測ってはいない。行の幅は、ワークロードが 1 キーに持つ統計の幅で決まる。
-  - 表でない小さな M（zscreen 1,245 ビット、tsdetect、topk 1,126 ビット）は、レジスタに置いている。表をレジスタに置く道は、aggregate の大きさ（22,528 ビット）では、配置と配線器を変えた 3 回で配線が収束しなかった（実測 18。できないことの証明ではない）。どの大きさまでレジスタに置けるかは、測っていない。
-  - ブロック RAM の幅と深さの組はデバイスによって違う。この決定で測ったのは ECP5 だけで、Xilinx などの数字は公称値でも確かめていない。
-
-
-## OPEN-2 : advance / contribute に許す演算の範囲 — 決定（2026-12-09、[bpu.md](bpu.md) 3.2 へ移した）
-
-- **何を決めるか**: 3.2 の階層 C（高コスト演算）のうち、どれをハードウェアに実装し、どれを禁止するか。
-- **なぜ先に決めないか**: 実装してみると表現の工夫で消せる演算がある（例: シグモイドを経由した値でビンを索く処理は、ビン境界を logit 空間で非等間隔に切れば指数関数ごと消える）。先に演算器を用意すると、この種の最適化の動機が失われる。
-- **測定方法**: OPEN-1 の 4 本について、階層 C の演算が要素あたり何回現れるかを計数する。各出現について、逆数保持・テーブル化・空間変換のいずれかで消せるかを検討する。
-- **判断基準**: 4 本すべてで消せた演算は、ハードウェアに実装しない（仕様で禁止する）。1 本でも消せなかった演算のみ、演算器またはテーブルとして実装する。
-- **実測ログ**:
-  - 2026-12-09 `zscreen`（1 本目）: 階層 C の出現は **要素あたり 0 回**。|z| > K の判定は `(n·x − S)² > K²·(n·SS − S²)`、ヒストグラムのビン索きは d² と (i/4)²·v の比較で、除算・平方根・指数を使わない。型変換（階層 B）は入力アダプタで固定小数点像を作る 1 回のみ。4 本揃うまで判断には使わない。
-  - 同上の付随事項: 整数のみで閉じた判定は i128 を溢れうる。|x| < 2¹⁵（固定小数点 16 ビット）のもとで正確に判定できるのは n ≤ ⌊2^30.5⌋ = 1,518,500,249 件まで（律速項は K²·(n·SS − S²) ≤ n²·2⁶⁶）。超えると同じ正確な和からの f64 判定に落ちる（決定的・レーン非依存だが正確ではない）。この上界は `proof/` の最初の契約の対象とする（5.1「契約」、INV-1 と M の更新に限定する範囲に入る）。命題はビット幅の性質（`n·SS − S²` 等が i128 に収まる）でありビットベクタ理論そのものなので、SPARK より先に Z3 で示す。SPARK は配列境界や事前条件など、コードの構造に紐づく契約に使う。
-  - 2026-12-09 `zscreen`（DESIGN-4 以降）: `record` のビン索きは、`view` がエポックごとに 1 回計算する分散の逆数を掛けて z² を得る形に変えた。除算はエポックあたり 1 回で、要素あたりの階層 C は引き続き 0 回。
-  - 2026-12-09 `zscreen`（DESIGN-5 以降）: 判定の (n·x − S)² > K²·(n·SS − S²) を、`view` がエポックごとに整数の境界 lo, hi に変換する形にした（i128 の整数平方根 1 回と除算 2 回、エポックあたり）。要素あたりは比較 2 回で、階層 C は 0 回のまま。判定は旧式と全探査点で一致（`bounds_agree_with_the_product_test`）、CLI 出力もバイト単位で一致。
-  - 2026-12-09 `tsdetect`（2 本目）: 要素あたりの階層 C は **1 回**（`advance` の中の平方根 1 回。EWMA 分散から σ を得る）。INV-6 の上限内。**`view` に逃がす手は使えない**。`advance` は View を読まない（INV-5 の署名）ので、エポックごとの計算の置き場所が Q 側には無い。暖機中の α = 1/(n+1) は、除算にすると 2 回目の階層 C になるので定数表にした（3.2 の「単調増加する整数カウンタの減衰係数はテーブル化」がそのまま当たった）。平方根を消す候補は増分更新（逆平方根のニュートン反復 1 段を乗算だけで回す）だが、近似なので判定が変わりうる。未実装・未計測。
-  - 2 本の時点での整理: 「`view` に逃がせば要素ごとの高コスト演算は消える」は **要素ごとの関数（M 側）については成り立ち、`advance`（Q 側）には当てはまらない**。Q 側の高コスト演算は増分更新・テーブル化で消せるか、演算器が要るかの別問題として残る。OPEN-2 の判断を「階層 C は禁止」に寄せるには、Q 側の平方根を増分更新に置き換えて判定が一致するかを測る必要がある。
-  - 2026-12-09 `topk`（3 本目）: 要素あたりの階層 C は **0 回**。判定は K 番目との比較 1 回、M の維持は長さ K の整列済み列への挿入（比較 K 回、ハードウェアでは並列）。
-  - 3 本の時点での整理: 要素ごとの関数（M 側）の階層 C は 3 本とも 0 回（zscreen は `view` に逃がして、topk はもともと無い）。Q 側は tsdetect の平方根 1 回のみ。Q 側の平方根を増分更新で消せるかは近似を伴い OPEN-5（数値表現）の領域なので、ここでは試さず、4 本揃って OPEN-5 を決めるときにまとめて扱う。
-  - 2026-12-09 `aggregate`（4 本目）: 要素あたりの階層 C は **0 回**。平均と標準偏差のための除算と平方根は `finalize` で、キーごとに実行全体で 1 回。
-  - **4 本の時点での整理**: 要素ごとの関数（M 側）の階層 C は 4 本すべてで 0 回（zscreen は `view` に逃がして、topk と aggregate はもともと無い。tsdetect の M 側にも無い）。Q 側は tsdetect の平方根 1 回だけ。したがって「階層 C は禁止」に寄せられるかどうかは、**Q 側の平方根 1 回を増分更新に置き換えて判定が一致するか** だけにかかっている。これは近似を伴うので OPEN-5 と合わせて決める（F-2 中の残作業）。
-  - 2026-12-09 **tsdetect の平方根をニュートン反復に置き換えた測定**（OPEN-5 の枠内、`bench/numerics.rs`）: Q に 1/σ の近似 y を持ち、要素ごとに 1 段だけ `y ← y·(1.5 − 0.5·var·y²)` を回し、σ = var·y とする（乗算のみ）。y が大きく外れたとき（var·y² が 0.25〜2.25 の外）は、var のビット列からの整数演算で初期値を取り直す（比較とシフト・減算のみ、階層 A）。結果: 判定が平方根版と異なる要素は **0**（100 万件、尺度 2 通り、f64・f32・固定 .16 以上のすべてで）。検出数も 165/165 で一致。σ の誤差は暖機後の最大で 2.6%（相対）。この最大が出るのは、検出されない 1 要素の突発で分散が急に跳ねた直後で、次の要素で収束し直すと見ているが、これは未計測の見立て。
-  - **4 本の時点で、要素ごとの階層 C はすべて消せた**: 除算は `view`（zscreen）と定数表（tsdetect の 1/(n+1)）に、平方根はニュートン反復 1 段（tsdetect）に置き換えられ、exp と log はどのワークロードにも現れなかった。判断基準（4 本すべてで消せた演算はハードウェアに実装しない）をそのまま当てると、**要素ごとの経路（レーンと逐次コア）に除算・平方根・指数・対数の演算器は置かない**ことになる。
-  - **ただし「要素ごと」に限った話である**: エポック境界の `view` では、zscreen が整数平方根 1 回と除算 3 回（境界 lo, hi に 2 回、分散の逆数に 1 回）を使う。`finalize` でも除算と平方根を使う。これらはエポックあたり・実行あたりなので、要素の流れを止めない遅い反復演算器か、逐次コアの空き時間か、ホスト側で足りる。演算器が要らなくなるのではなく、**要素の速度で回る演算器が要らなくなる**。
-  - **未決定**: 本番の tsdetect を平方根からニュートン反復に切り替えるか。tsdetect の Rust 実装は F-3 の Bluespec 差動テストのゴールデンモデルになるので、未解明の近似誤差を参照実装に入れない。順序は「誤差の出どころを測って説明できる状態にする → 説明できたら切り替える → 説明できないなら平方根のまま F-3 に進み、回路側で反復を試す」。
-  - 2026-12-09 **2.6% の出どころ（`bench/numerics.rs` の `newton_trace`）**: 説明できた。
-    - 最大の誤差は、大きな段差（|d| ≈ 8.4σ）の **最初の 1 要素** の直後に出る。CUSUM は 1 要素では d − Kσ ≈ 7.9σ < Hσ で警報に届かないので、その要素は基準に取り込まれ、分散が 1 要素で δ ≈ 27% 跳ねる（α = 1/256、δ ≈ α(z² − 1)）。次の要素では、古い分散に合わせた y から 1 段だけ進むので、σ の相対誤差は |(1 − δ/2)·√(1 + δ) − 1| になる。δ = 0.2733 で 2.579%（実測 2.58%）。
-    - 以降は 1 段ごとにニュートン法の二次収束で e → 1.5e² と縮む。実測も 2.6e-2 → 9.9e-4 → 1.5e-6 → 3e-12。
-    - 上界: 基準に取り込まれる要素は、その要素で警報が立たないものに限られ、おおよそ |d| < (H + K)σ = 8.5σ。したがって δ ≤ ((H + K)² − 1)·α ≈ 0.278、σ の誤差は 1 要素で最大およそ 2.67%。
-    - 定常状態: 要素ごとの分散の変化はおよそ ±0.4% で、同じ式から誤差は 1e-6〜1e-5 程度。100 万件中、誤差が 1e-2 を超える要素は 50、1e-3 を超えるのは 146。
-    - 測定は暖機後だけを対象にしている。暖機中（α = 1/n）は分散の跳ねが大きく誤差も大きいが、暖機中は警報が立たない。その間の誤差が暖機後に持ち越す CUSUM の値に影響しうる点は、判定が 100 万件で一致したことで経験的に確かめただけで、上界は出していない。
-    - **状態**: 説明できたので、手順上は切り替えに進める段階になった。
-  - 2026-12-09 **本番での切り替えの確認で、判定が変わった**。切り替え前の本番（平方根）と切り替え後の本番（ニュートン反復）を CLI で、3 つのデータ × E=1, 4 で比べた。
-    - 平方根版が通した件数 → ニュートン版: 先の 100 万件（区間的な段差、`ts.txt`）E=1 で 86,656 → 86,657（1 要素）、E=4 は一致。突発（6〜9σ の 1 要素）と段差（3〜9σ、長さ 2〜400）を密に入れた 100 万件 E=1 で 68,481 → 68,510（29 要素、3 か所）、E=4 で 68,488 → 68,524。同じものを 100 倍した尺度で E=1 66,910 → 66,915、E=4 66,912 → 66,920。
-    - 食い違いはすべて **閾値ぎわ** で起きた。警報の立ち上がりで CUSUM が 7.81σ と 7.95σ（閾値 H = 8σ）、解除で 0.9985σ（閾値 L = 1σ）の要素。そこでのニュートン版の σ の誤差は 0.17〜0.64% で、2.6% の最大ではなく、中程度の分散の変化の後に残る小さな追従誤差だった。閾値からその幅の内側にある要素の判定が反転し、警報の開始・終了が 1 要素ずれると、続く要素の判定もまとめて変わる。
-    - `bench/numerics.rs` のデータで 100 万件 0 要素だったのは、そのデータに閾値ぎわの要素がたまたま無かったためと考えられる。**「判定は変わらない」はデータ 1 組についての結果であり、一般には成り立たない。** 前の記録（「判定が平方根版と異なる要素は 0」）はその 1 組の結果としてのみ正しい。
-    - 切り替えは戻した（本番は平方根のまま）。切り替えの差分は `git stash`（"tsdetect: Newton step for 1/σ …"）に残してある。
-    - **判断が要る点**: (1) 閾値ぎわの要素の判定が近似で動くことを tsdetect の意味として受け入れ、ニュートン版を定義にする（参照実装と回路が同じ反復を計算すれば、差動テストはビット単位で成り立つ）。(2) 平方根を定義に残し、逐次コアにだけ平方根を 1 個置く（レーンには要らない）。(3) 反復を 2 段にするなど誤差を縮める（閾値ぎわの反転は減るが、近似である限りゼロにはならない）。許容誤差の考え方（OPEN-7、10 章）では、tsdetect の宣言は「検出した異常の数が一致」なので、(1) を許容誤差で判断する道もあるが、そのためには異常のラベル付きのデータで検出数を比べる必要がある。
-  - 2026-12-09 **閾値ぎわを意図的に含むラベル付きデータでの検出数**（`cargo run --release --example numerics -- --threshold [--steps N]`）。手順は「(1) を許容誤差（検出数の一致）で確かめ、一致すれば (1) で確定、一致しなければ (3) に戻る」。
-    - **データの設計**: 前回の教訓（閾値ぎわの要素が無いデータで判断した）を踏まえ、閾値をかすめる異常を作り込んだ。長さ n の s·σ の段差では CUSUM がおよそ n·(s − K)·σ まで上がるので、s = K + t/n とし、t を [6, 10] から連続に引く（長さ 1〜20）。CUSUM の頂点が H = 8 の両側に散る。これを異常の 7 割とし、残りは通常の段差（s ∈ [2, 9]、長さ 20〜400）。200 万件 × 3 シード、異常 1,077 個（うち閾値をかすめるよう作ったもの 737 個）。**データが実際に閾値をかすめていることを測った**: 平方根版の CUSUM の頂点が 7.9〜8.1σ に入った異常がシードごとに 7〜10 個、7.5〜8.5σ に入ったものは 42〜50 個。
-    - **ニュートン反復 1 段**: 検出数は平方根版 766 に対し 768。2 シードでは一致したが、1 シードで 250 → 252。食い違った 2 個はどちらも約 9σ の 1 要素の突発で、平方根版の CUSUM の頂点が 7.85σ と 7.89σ（H のすぐ下）、ニュートン版はわずかに小さい σ で H を越えた。**検出数が一致しないので (1) は確定しない。(3) に戻る。**
-    - **ニュートン反復 2 段（(3)）**: 検出数は 3 シードとも完全一致（766 = 766）、判定が異なる要素は 0（E=1、E=4 とも）。前回 1 段で判定が変わった 3 つのデータ（`ts`、`ts_dense`、`ts_dense100`）でも、平方根版の本番の出力とバイト単位で一致した。
-    - **2 段の誤差**（`--trace --steps 2`）: 最大 9.89e-4（1 段の 2.58e-2 に対し、1.5·e² の予測どおり）。誤差が 1e-4 を超える要素は 100 万件中 57（1 段では 18,127）、1e-6 を超える要素は 156（1 段では 762,447）。上界は、1 段の上界 2.67% から 1.5 × 0.0267² ≈ 1.07e-3。
-    - **限界**: 2 段でも近似であり、閾値からの距離が 1e-3 程度より内側にある要素が、分散の大きな跳ねの直後に来れば判定は反転しうる。測った 900 万件（閾値をかすめる異常 737 個を含む）では起きなかった、というのが言えることのすべてである。
-    - 逐次コアの仕事: 1 段あたり乗算 4 回（v·y·y を 1 度計算して使い回した場合。今の書き方は 6 回）、2 段でその 2 倍。いずれも階層 A で、平方根は不要。
-    - **状態**: 決定（2026-12-09）。**2 段のニュートン反復を tsdetect の定義とし、本番に入れた**。入れた版は測定した写しと同じ計算（`newton(var, newton(var, y))`、`newton` は測定時のまま。乗算を 6 回から 4 回に減らす最適化は、入れた後に別のコミットで、出力がバイト単位で変わらないことを確かめてから行う）。
-    - **本番の新旧比較**: 切り替え前の本番（平方根）の出力と、切り替え後の本番（2 段）の出力を、4 つのデータ × E=1, 4 で比べ、8 通りすべてバイト単位で一致した（`ts` 86,656 件、`ts_dense` 68,481 件、`ts_dense100` 66,910 件、閾値をかすめるデータ（シード 0x3f3、200 万件）30,101 件。E=4 も同様）。閾値をかすめるデータは 1 段と 2 段を見分ける: 同じファイルで 1 段は 30,123 件を通し、22 行異なる。
-    - これで INV-6 の計数テスト（`tests/inv6.rs`）の例外一覧は空になった。4 本すべてで、要素ごとの経路に高コスト演算がない。tsdetect の Q は 48 → 56 B（1/σ の近似 y）、R は 97 → 105 B。
+  Summary once all 4 were in (2026-12-09):
+  - R is 97 to 4096 B. The maximum is `aggregate`, but its R is proportional to the number of keys KEYS (placeholder value 64 with no grounds). **What determines the upper limit of R is not the nature of the workloads but the placeholder value of a type parameter**. Applying the criterion as is (a round power of 2 above the maximum, but preferring to stay within one FPGA block RAM), the power of 2 above the maximum 4096 B is 8192 B, which exceeds one Xilinx 36 Kbit block RAM (data 32 Kbit = 4096 B). The limit is decided only after the downstream or the use case decides the values of type parameters such as the number of keys. **OPEN-1 cannot be decided from the measurements of 4 workloads alone.**
+  - The share of M that View reads is 0 to 13% (zscreen 40/320 B is before DESIGN-5, topk 8/272 B, tsdetect and aggregate 0). In all 4, what View reads is **the result of aggregation (one value of a threshold or state), not the contents of the aggregation**. Aggregation-only structures (histograms, the top-K table, per-key statistics) are not used for the verdict, and exist for `finalize` or the downstream. No example has yet appeared that contradicts the view that "a View reading the contents is a sign about M's design".
+  - Where the values that drive the verdict come from: derived from M in 2 (zscreen, topk), the current value of Q in 1 (tsdetect), no verdict in 1 (aggregate).
+- **Conclusion at the close of F-2 (2026-12-10): carry over.** OPEN-1 structurally cannot be decided in F-2.
+  - What determines the maximum of R is aggregate's KEYS = 64, and this is a placeholder value for a parameter decided by the use case. However many workloads are added, the same holds as long as the placeholder value stays a placeholder value.
+  - **The capacity of one block RAM differs by device** (2026-12-10 addendum. All are nominal datasheet values, to be verified in F-3 synthesis). A Xilinx 36 Kbit block RAM holds data 32 Kbit = 4096 B, and aggregate's M (4096 B) fits exactly in one. An ECP5 EBR is 18 Kbit, data 16 Kbit = 2048 B (2304 B if the full 18-bit width is used), so aggregate's M needs 2. zscreen, tsdetect, topk (R 105 to 376 B) fit in one on either. Therefore the OPEN-1 decision will be written not as the numbers of a specific device but in the form "it changes by device". F-3 starts with ECP5 ([bpu.md](bpu.md) chapter 12).
+  - The criterion itself needs information from F-3. The criterion is "prefer staying within one block RAM", but what actually fits in one comes out as real numbers only after synthesis (how data width and depth are combined, how M, Q, View are placed, replication per lane).
+  - Looking at the F-3 synthesis results, decide whether to "set an upper limit on R" or to "separate configurations that fit in one block RAM from those that use several".
+- **Decision in F-3 (2026-12-11): no upper limit is set in bytes of R. What determines the number of block RAMs is the width of a row of M's table.**
+  - The grounds are aggregate's measurement (DESIGN-8 Measurement 18). M is 64 rows × 352 bits = 2,816 B, which fits in 2 when counted by ECP5 EBR capacity (2,304 B each). In practice it used 10. One EBR is at most 36 bits wide (when the read port and write port are separate; 18 bits if both ports write), and a 64-row table uses only 64 of the 512 rows of depth. The count is determined by ⌈row width / 36⌉ = ⌈352 / 36⌉ = 10, and capacity is left empty by the amount of unused depth.
+  - Therefore both the "Criterion" above (a power of 2 above the maximum of R, but staying within the capacity of one block RAM) and, from the close of F-2, "separate configurations that fit in one from those that use several" **miss the point in that they count in bytes**. Even at F-2 it was written that "how data width and depth are combined" is not known without synthesis, but the estimate that aggregate's M needs 2 EBRs was counted by capacity, and was off from reality by 5×.
+  - On ECP5, the number of EBRs for one table is ⌈row width / 36⌉ × ⌈row count / 512⌉ (for a table of 512 rows or fewer, it is determined by width alone). Increasing the row count does not change the count up to 512. That EBRs stay at 10 even if KEYS goes from 64 to 512 is a conjecture read from this formula, not measured. The row width is determined by the width of the statistics a workload holds per key.
+  - Small M that are not tables (zscreen 1,245 bits, tsdetect, topk 1,126 bits) are placed in registers. The route of placing a table in registers, at aggregate's size (22,528 bits), did not converge in routing in 3 attempts with different placer and router (Measurement 18. Not a proof that it cannot be done). Up to what size registers can hold has not been measured.
+  - The combinations of block RAM width and depth differ by device. This decision measured only ECP5, and the numbers for Xilinx and others have not been verified, not even as nominal values.
 
 
-## OPEN-3 : バルクサイズの既定値 — 決定（2026-12-10、[bpu.md](bpu.md) 3.7 へ移した）
+## OPEN-2 : Range of operations allowed in advance / contribute — Decided (2026-12-09, moved to [bpu.md](bpu.md) 3.2)
 
-- **何を決めるか**: 入力を分割する際の、1 バルクあたりの要素数の既定値。
-- **なぜ先に決めないか**: この値は正しさに影響せず（INV に非依存）、純粋に性能パラメータである。キャッシュ階層と入力フォーマットの読み出し粒度に依存するため、実測なしに決める意味がない。
-- **測定方法**: バルクサイズを 2 の冪で広く振り、スループットと実行時間のばらつきを計測する。同時に、プロパティテストでメモリ不変条件がすべての値で成立することを確認する。
-- **判断基準**: スループットが頭打ちになる最小値を既定値とする。ユーザが上書き可能とし、既定値はあくまで出発点とする。
-- **実装から課される上限**: バルクサイズそのものは正しさに影響しないが、レーン実装が 1 回に受け取る行数には正確さを保つ上限が実装から課される。ρ カーネル（`zscreen`）では `RHO_MAX_ROWS` = ⌊2⁵³ / (2¹⁶ − 1)²⌋ = 2,097,216 行（f64 が和を正確に持てる範囲、DESIGN-5）。エンジンはバルクをこの上限とエポック境界で区間に切るので、バルクサイズの既定値はこの上限に縛られない。ただしカーネル 1 回の行数（現在 4096）は OPEN-3 と同じ方法で測って決める対象であり、上限はその探索範囲の天井になる。
-- **実測ログ**（2026-12-09、`bench/bulk.rs`、`cargo run --release --example bulk [-- --time]`）:
-  - **バルクサイズが実際に変えるもの**: ドライバはバルク 1 つ分の行を 1 つのバッファに読み、エンジンに渡す。エンジンはそれをエポック境界とレーンの行数上限で区間に切り、区間はバルクの終わりでも切れる。したがってバルクサイズが計算に届くのは「区間がどこで切れるか」だけで、区間長はおよそ min(バルク, E)（立ち上がりの短いエポックを除く）。Rust のレーンで区間を数えた結果（100 万件）:
-    - zscreen（E=16384）: バルク 1 → 区間 100 万、16 → 62,504、1024 → 987、16384 以上 → 76 で以降変わらない。
-    - tsdetect（E=4）: **バルク 4 以上で区間は 250,002（平均 4 要素）のまま変わらない。** バルクをいくら大きくしても区間は 4 要素で切れる。
-    - topk（E=64）: 64 以上で 15,631（平均 64）のまま。
-    - aggregate（E=4096）: 4096 以上で 257 のまま。
-    - **バルク ≥ E では、バルクサイズが変えるのは「何行ずつ読んでテキストを解釈するか」と「バッファの大きさ」だけ**であり、計算の区間は変わらない。
-  - **スループット**（パイプライン全体。メモリ上のテキストの解釈を含み、ファイル入出力は含まない。1 スレッド。5 回の最良値、疑わしい点は 15 回）:
+- **What to decide**: Of tier C in 3.2 (high-cost operations), which to implement in hardware and which to prohibit.
+- **Why not decide first**: When implemented, some operations can be eliminated by representational tricks (e.g., indexing bins by a value passed through a sigmoid: if the bin boundaries are cut non-uniformly in logit space, the exponential disappears entirely). Providing the arithmetic units first removes the motivation for this kind of optimization.
+- **Method**: For the 4 workloads of OPEN-1, count how many times tier C operations appear per element. For each occurrence, examine whether it can be eliminated by keeping a reciprocal, tabulation, or a space transformation.
+- **Criterion**: Operations eliminated in all 4 are not implemented in hardware (prohibited by the spec). Only operations that could not be eliminated in even one are implemented as an arithmetic unit or table.
+- **Measurement log**:
+  - 2026-12-09 `zscreen` (1st): tier C occurrences are **0 per element**. The |z| > K verdict is `(n·x − S)² > K²·(n·SS − S²)`, and histogram bin indexing is a comparison of d² and (i/4)²·v, using no division, square root, or exponential. Type conversion (tier B) is only once, in the input adapter that builds the fixed-point image. Not used for the decision until all 4 are in.
+  - Side note on the same: the verdict closed in integers alone can overflow i128. Under |x| < 2¹⁵ (16-bit fixed point), the verdict is exact only up to n ≤ ⌊2^30.5⌋ = 1,518,500,249 items (the bottleneck term is K²·(n·SS − S²) ≤ n²·2⁶⁶). Beyond that it falls back to an f64 verdict from the same exact sums (deterministic and lane-independent, but not exact). This bound is the subject of the first contract in `proof/` (5.1 "Contracts", within the scope limited to INV-1 and the update of M). The proposition is a property of bit widths (`n·SS − S²` etc. fit in i128) and is bit-vector theory itself, so it is shown in Z3 before SPARK. SPARK is used for contracts tied to code structure, such as array bounds and preconditions.
+  - 2026-12-09 `zscreen` (from DESIGN-4): `record`'s bin indexing was changed to obtain z² by multiplying by the reciprocal of the variance that `view` computes once per epoch. Division is once per epoch, and tier C per element remains 0.
+  - 2026-12-09 `zscreen` (from DESIGN-5): the verdict (n·x − S)² > K²·(n·SS − S²) was changed into a form where `view` converts it into integer bounds lo, hi per epoch (1 i128 integer square root and 2 divisions, per epoch). Per element it is 2 comparisons, and tier C stays at 0. The verdict matches the old form at all probe points (`bounds_agree_with_the_product_test`), and the CLI output also matches byte for byte.
+  - 2026-12-09 `tsdetect` (2nd): tier C per element is **1** (1 square root inside `advance`, obtaining σ from the EWMA variance). Within the INV-6 limit. **The move of escaping to `view` cannot be used**. `advance` does not read View (INV-5's signature), so there is no place on the Q side for a per-epoch computation. α = 1/(n+1) during warm-up would be a second tier C if done as division, so it was made a constant table (3.2's "tabulate the decay coefficient of a monotonically increasing integer counter" applied directly). The candidate for eliminating the square root is an incremental update (running 1 step of Newton iteration for the inverse square root with multiplications only), but since it is an approximation the verdict could change. Not implemented, not measured.
+  - Summary at 2 workloads: "escaping to `view` eliminates per-element high-cost operations" **holds for per-element functions (M side), and does not apply to `advance` (Q side)**. High-cost operations on the Q side remain as a separate question: whether they can be eliminated by incremental update or tabulation, or need an arithmetic unit. To lean the OPEN-2 decision toward "tier C is prohibited", it is necessary to replace the Q-side square root with an incremental update and measure whether the verdicts match.
+  - 2026-12-09 `topk` (3rd): tier C per element is **0**. The verdict is 1 comparison with the K-th, and maintaining M is insertion into a sorted sequence of length K (K comparisons, parallel in hardware).
+  - Summary at 3 workloads: tier C in per-element functions (M side) is 0 in all 3 (zscreen by escaping to `view`, topk has none to begin with). On the Q side, only tsdetect's 1 square root. Whether the Q-side square root can be eliminated by an incremental update involves approximation and is in the domain of OPEN-5 (numeric representation), so it is not tried here, and is handled together when all 4 are in and OPEN-5 is decided.
+  - 2026-12-09 `aggregate` (4th): tier C per element is **0**. The division and square root for mean and standard deviation are in `finalize`, once per key for the whole run.
+  - **Summary at 4 workloads**: tier C in per-element functions (M side) is 0 in all 4 (zscreen by escaping to `view`, topk and aggregate have none to begin with. None on tsdetect's M side either). On the Q side, only tsdetect's 1 square root. Therefore whether it can be leaned toward "tier C is prohibited" depends only on **whether the verdicts match when the 1 Q-side square root is replaced with an incremental update**. This involves approximation, so it is decided together with OPEN-5 (remaining work during F-2).
+  - 2026-12-09 **Measurement replacing tsdetect's square root with Newton iteration** (within OPEN-5, `bench/numerics.rs`): hold an approximation y of 1/σ in Q, run just 1 step of `y ← y·(1.5 − 0.5·var·y²)` per element, and set σ = var·y (multiplications only). When y is far off (var·y² outside 0.25 to 2.25), the initial value is retaken by integer arithmetic from the bit pattern of var (comparison, shift, and subtraction only, tier A). Result: elements whose verdict differs from the square-root version: **0** (1,000,000 items, 2 scales, in all of f64, f32, and fixed .16 and above). The detection count also matched at 165/165. The σ error is at most 2.6% (relative) after warm-up. This maximum occurs right after the variance jumps suddenly from a 1-element spike that is not detected, and it is thought to reconverge on the next element, but this is an unmeasured conjecture.
+  - **At 4 workloads, all per-element tier C was eliminated**: division was replaced by `view` (zscreen) and a constant table (tsdetect's 1/(n+1)), the square root by 1 step of Newton iteration (tsdetect), and exp and log appeared in no workload. Applying the criterion as is (operations eliminated in all 4 are not implemented in hardware) means **no division, square root, exponential, or logarithm arithmetic units are placed in the per-element path (lanes and sequential core)**.
+  - **But this is limited to "per element"**: at the epoch boundary's `view`, zscreen uses 1 integer square root and 3 divisions (2 for the bounds lo, hi, 1 for the reciprocal of the variance). `finalize` also uses division and square root. These are per epoch and per run, so a slow iterative arithmetic unit that does not stop the flow of elements, the sequential core's idle time, or the host side suffices. It is not that arithmetic units become unnecessary; **arithmetic units that run at the element rate become unnecessary**.
+  - **undecided**: whether to switch production tsdetect from the square root to Newton iteration. tsdetect's Rust implementation becomes the golden model for F-3's Bluespec differential tests, so unexplained approximation error is not put into the reference implementation. The order is "measure where the error comes from until it can be explained → once explained, switch → if it cannot be explained, proceed to F-3 with the square root and try the iteration on the circuit side".
+  - 2026-12-09 **Where the 2.6% comes from (`newton_trace` in `bench/numerics.rs`)**: explained.
+    - The largest error occurs right after **the first element** of a large step (|d| ≈ 8.4σ). With 1 element, CUSUM gives d − Kσ ≈ 7.9σ < Hσ and does not reach the alarm, so that element is taken into the baseline and the variance jumps by δ ≈ 27% in 1 element (α = 1/256, δ ≈ α(z² − 1)). On the next element, it advances just 1 step from the y matched to the old variance, so the relative error of σ becomes |(1 − δ/2)·√(1 + δ) − 1|. With δ = 0.2733 this is 2.579% (measured 2.58%).
+    - After that, each step shrinks it by Newton's quadratic convergence, e → 1.5e². Measured values too: 2.6e-2 → 9.9e-4 → 1.5e-6 → 3e-12.
+    - Upper bound: elements taken into the baseline are limited to those on which no alarm is raised, roughly |d| < (H + K)σ = 8.5σ. Hence δ ≤ ((H + K)² − 1)·α ≈ 0.278, and the σ error is at most about 2.67% in 1 element.
+    - Steady state: the per-element change in variance is about ±0.4%, and from the same formula the error is on the order of 1e-6 to 1e-5. Of 1,000,000 items, 50 elements have error above 1e-2, and 146 above 1e-3.
+    - The measurement covers only after warm-up. During warm-up (α = 1/n) the variance jumps are larger and so is the error, but no alarm is raised during warm-up. That the error in that period could affect the CUSUM values carried over past warm-up was only checked empirically, by the verdicts matching on 1,000,000 items; no upper bound was derived.
+    - **Status**: explained, so by the procedure it has reached the stage where the switch can proceed.
+  - 2026-12-09 **Checking the switch in production, the verdicts changed**. Production before the switch (square root) and production after the switch (Newton iteration) were compared via the CLI on 3 datasets × E=1, 4.
+    - Items passed by the square-root version → Newton version: on the earlier 1,000,000 items (segment-wise steps, `ts.txt`) E=1, 86,656 → 86,657 (1 element); E=4 matched. On 1,000,000 items densely seeded with spikes (1 element of 6 to 9σ) and steps (3 to 9σ, length 2 to 400), E=1 68,481 → 68,510 (29 elements, 3 places), E=4 68,488 → 68,524. At 100× the scale of the same data, E=1 66,910 → 66,915, E=4 66,912 → 66,920.
+    - All the discrepancies occurred **at the threshold edge**: elements where CUSUM was 7.81σ and 7.95σ at the rise of an alarm (threshold H = 8σ), and 0.9985σ at its release (threshold L = 1σ). The Newton version's σ error there was 0.17 to 0.64%, not the 2.6% maximum but a small tracking error remaining after a moderate change in variance. The verdict of elements within that width of the threshold flips, and when the start or end of an alarm shifts by 1 element, the verdicts of the following elements change together.
+    - That `bench/numerics.rs`'s data gave 0 elements in 1,000,000 items is thought to be because that data happened to have no elements at the threshold edge. **"The verdicts do not change" is a result about 1 dataset, and does not hold in general.** The earlier record ("elements whose verdict differs from the square-root version: 0") is correct only as the result for that 1 dataset.
+    - The switch was reverted (production stays with the square root). The diff of the switch is kept in a `git stash` ("tsdetect: Newton step for 1/σ …").
+    - **Points needing a decision**: (1) Accept, as part of tsdetect's meaning, that the verdict of elements at the threshold edge moves with the approximation, and make the Newton version the definition (if the reference implementation and the circuit compute the same iteration, the differential test holds bit for bit). (2) Keep the square root as the definition, and place 1 square root only in the sequential core (not needed in the lanes). (3) Shrink the error, e.g. by making the iteration 2 steps (flips at the threshold edge decrease, but as long as it is an approximation they do not become zero). Under the tolerance approach (OPEN-7, chapter 10), tsdetect's declaration is "the number of detected anomalies matches", so there is also the route of deciding (1) by tolerance, but that requires comparing detection counts on data with labeled anomalies.
+  - 2026-12-09 **Detection counts on labeled data deliberately including the threshold edge** (`cargo run --release --example numerics -- --threshold [--steps N]`). The procedure is "verify (1) by tolerance (matching detection counts); if they match, settle on (1); if not, go back to (3)".
+    - **Data design**: building on the previous lesson (deciding on data with no elements at the threshold edge), anomalies grazing the threshold were built in. For a step of s·σ of length n, CUSUM rises to about n·(s − K)·σ, so s = K + t/n, with t drawn continuously from [6, 10] (length 1 to 20). The CUSUM peaks scatter on both sides of H = 8. These make up 70% of the anomalies, and the rest are ordinary steps (s ∈ [2, 9], length 20 to 400). 2,000,000 items × 3 seeds, 1,077 anomalies (of which 737 were built to graze the threshold). **It was measured that the data actually grazes the threshold**: anomalies whose square-root-version CUSUM peak fell in 7.9 to 8.1σ numbered 7 to 10 per seed, and those in 7.5 to 8.5σ 42 to 50.
+    - **1 step of Newton iteration**: detection count 768 versus 766 for the square-root version. It matched on 2 seeds, but on 1 seed went 250 → 252. Both of the 2 discrepancies were 1-element spikes of about 9σ, with the square-root version's CUSUM peak at 7.85σ and 7.89σ (just below H), and the Newton version crossed H with a slightly smaller σ. **Since the detection counts do not match, (1) is not settled. Go back to (3).**
+    - **2 steps of Newton iteration ((3))**: detection counts matched exactly on all 3 seeds (766 = 766), elements with differing verdicts 0 (both E=1 and E=4). On the 3 datasets where the verdicts changed with 1 step last time (`ts`, `ts_dense`, `ts_dense100`) too, it matched the square-root version's production output byte for byte.
+    - **2-step error** (`--trace --steps 2`): maximum 9.89e-4 (versus 2.58e-2 for 1 step, as predicted by 1.5·e²). Elements with error above 1e-4: 57 of 1,000,000 items (18,127 with 1 step); above 1e-6: 156 (762,447 with 1 step). The upper bound, from the 1-step bound of 2.67%, is 1.5 × 0.0267² ≈ 1.07e-3.
+    - **Limits**: 2 steps is still an approximation, and if an element closer to the threshold than about 1e-3 comes right after a large jump in variance, its verdict can flip. That it did not happen in the 9,000,000 items measured (including 737 anomalies grazing the threshold) is all that can be said.
+    - Work for the sequential core: 4 multiplications per step (if v·y·y is computed once and reused; the current code does 6), twice that for 2 steps. All tier A, no square root needed.
+    - **Status**: Decided (2026-12-09). **2 steps of Newton iteration were made tsdetect's definition and put into production**. The version put in computes the same as the measured copy (`newton(var, newton(var, y))`, with `newton` as at measurement time. The optimization reducing multiplications from 6 to 4 is to be done after putting it in, in a separate commit, after verifying that the output does not change byte for byte).
+    - **Old vs. new comparison in production**: the output of production before the switch (square root) and after the switch (2 steps) were compared on 4 datasets × E=1, 4, and all 8 cases matched byte for byte (`ts` 86,656 items, `ts_dense` 68,481 items, `ts_dense100` 66,910 items, the threshold-grazing data (seed 0x3f3, 2,000,000 items) 30,101 items. Likewise for E=4). The threshold-grazing data distinguishes 1 step from 2 steps: on the same file, 1 step passes 30,123 items, differing in 22 lines.
+    - With this, the exception list of INV-6's counting test (`tests/inv6.rs`) became empty. In all 4, there are no high-cost operations in the per-element path. tsdetect's Q went 48 → 56 B (the approximation y of 1/σ), and R 97 → 105 B.
 
-    | バルク | zscreen | tsdetect | topk | aggregate |
+
+## OPEN-3 : Default bulk size — Decided (2026-12-10, moved to [bpu.md](bpu.md) 3.7)
+
+- **What to decide**: The default number of elements per bulk when splitting the input.
+- **Why not decide first**: This value does not affect correctness (independent of the INVs) and is purely a performance parameter. It depends on the cache hierarchy and the read granularity of the input format, so there is no point deciding it without measurement.
+- **Method**: Sweep the bulk size widely in powers of 2, and measure throughput and the variation in run time. At the same time, confirm with property tests that the memory invariants hold for all values.
+- **Criterion**: Make the default the smallest value at which throughput plateaus. The user can override it; the default is only a starting point.
+- **Upper limit imposed by the implementation**: the bulk size itself does not affect correctness, but the implementation imposes an upper limit, to preserve exactness, on the number of rows a lane implementation receives at once. For the ρ kernel (`zscreen`), `RHO_MAX_ROWS` = ⌊2⁵³ / (2¹⁶ − 1)²⌋ = 2,097,216 rows (the range in which f64 can hold the sums exactly, DESIGN-5). The engine cuts a bulk into segments at this limit and at epoch boundaries, so the default bulk size is not bound by this limit. However, the number of rows per kernel call (currently 4096) is something to measure and decide by the same method as OPEN-3, and the limit becomes the ceiling of that search range.
+- **Measurement log** (2026-12-09, `bench/bulk.rs`, `cargo run --release --example bulk [-- --time]`):
+  - **What the bulk size actually changes**: the driver reads one bulk's worth of rows into one buffer and passes it to the engine. The engine cuts it into segments at epoch boundaries and at the lane's row limit, and segments are also cut at the end of the bulk. Therefore the only way the bulk size reaches the computation is "where segments are cut", and segment length is about min(bulk, E) (excluding the short epochs at warm-up). Segments counted with the Rust lane (1,000,000 items):
+    - zscreen (E=16384): bulk 1 → 1,000,000 segments, 16 → 62,504, 1024 → 987, 16384 and above → 76, unchanged after that.
+    - tsdetect (E=4): **at bulk 4 and above, segments stay at 250,002 (average 4 elements).** However large the bulk, segments are cut at 4 elements.
+    - topk (E=64): stays at 15,631 (average 64) from 64 up.
+    - aggregate (E=4096): stays at 257 from 4096 up.
+    - **For bulk ≥ E, all the bulk size changes is "how many rows are read and parsed as text at a time" and "the size of the buffer"**; the computation's segments do not change.
+  - **Throughput** (whole pipeline. Includes parsing text in memory, not file I/O. 1 thread. Best of 5 runs, 15 runs for questionable points):
+
+    | Bulk | zscreen | tsdetect | topk | aggregate |
     |---|---|---|---|---|
     | 1 | 3.67 | 5.95 | 3.13 | 0.41 |
     | 4 | 4.41 | 5.69 | 4.32 | 0.67 |
@@ -113,14 +113,14 @@
     | 4096 | 4.93 | 6.19 | 3.69 | 0.84 |
     | 1048576 | 4.97 | 6.08 | 3.97 | 0.83 |
 
-    （百万要素/秒）。zscreen、tsdetect、aggregate はバルク 16〜64 でほぼ頭打ち（aggregate は 4096 まで僅かに上がる）。zscreen で一度 262144 以上が 8% 速く見えたが、15 回で測り直すと雑音だった。**topk はバルク 16 が 64 以上より約 10% 速く、15 回でも再現した。** 64 以上では区間はすべて 64 要素で同じなので、区間の違いでは説明できない。原因は未調査で、推測はしない。ばらつき（最悪値 / 最良値）は概ね 1.05〜1.3 倍で、ときどき 2 倍近い外れ値がある（他のプロセスの影響と見られるが未確認）。
-  - **時間の内訳の見立て**: 100 万件で 0.16〜0.25 秒のうち、多くはテキストの解釈と見ている（tsdetect は区間が 4 要素でも 6 百万要素/秒で、計算の比重が小さい）。aggregate だけ桁違いに遅い（0.8 百万要素/秒）のは、`contribute` が要素ごとに 4 KB の M（64 キー分）を作って合成しているためと見ている。どちらも未計測の見立てで、OPEN-4 のプロファイルで切り分ける。
-  - **常駐量**: バルクのバッファがそのまま D/N の項として見える。zscreen で CLI のピーク常駐量は、バルク 64 で 2.49 MB、4096 で 2.51 MB、65536 で 3.46 MB（+1 MB、計算上のバッファ 1.1 MB）、1048576 で 19.3 MB（+17 MB、計算上 17.8 MB）。
-  - **バルクサイズ非依存**: 4 本すべてで、バルクサイズ（1〜2²⁰、E の前後と半端な値を含む）を振っても出力・`finalize` の報告・M・Q が変わらないことを、テスト（zscreen は `tests/core.rs`、他の 3 本は `tests/bulk.rs`）とベンチの実行時検査で確かめた。
-  - **ρ のレーンでの論点**（下で測った）: ρ カーネルは 1 回の呼び出しで常に宣言行数（現在 4096）を計算し、満たない行はマスクで単位元にする。バルクが 4096 より小さい、または 4096 の倍数でないと、カーネル呼び出しの一部の行が無駄になる（バルク 64 なら 98% が埋め行）。Rust のレーンにはこの効果がない。
-  - **ρ のレーンでの埋め行のコスト**（2026-12-10、rhoc 1.7.0、zscreen、800 万件のテキストファイル、`bpu run --quiet`、E=16384、1 スレッド、各 3 回の実行時間（秒）。マシンに他の負荷があり、同じ条件の Rust でも 1.58〜2.05 秒振れた）:
+    (million elements/s). zscreen, tsdetect, aggregate roughly plateau at bulk 16 to 64 (aggregate rises slightly up to 4096). For zscreen, 262144 and above once looked 8% faster, but re-measuring with 15 runs showed it was noise. **For topk, bulk 16 is about 10% faster than 64 and above, reproduced with 15 runs too.** At 64 and above the segments are all the same 64 elements, so it cannot be explained by differences in segments. The cause has not been investigated, and no guess is made. The variation (worst / best) is generally 1.05 to 1.3×, with occasional outliers near 2× (thought to be the influence of other processes, but not confirmed).
+  - **Conjecture about the time breakdown**: of 0.16 to 0.25 s for 1,000,000 items, most is thought to be text parsing (tsdetect reaches 6 million elements/s even with 4-element segments, so computation has little weight). That only aggregate is an order of magnitude slower (0.8 million elements/s) is thought to be because `contribute` builds a 4 KB M (for 64 keys) per element and merges it. Both are unmeasured conjectures, to be separated with the profile in OPEN-4.
+  - **Resident size**: the bulk buffer shows up directly as the D/N term. For zscreen, the CLI's peak resident size was 2.49 MB at bulk 64, 2.51 MB at 4096, 3.46 MB at 65536 (+1 MB, computed buffer 1.1 MB), and 19.3 MB at 1048576 (+17 MB, computed 17.8 MB).
+  - **Independence of bulk size**: in all 4, it was verified by tests (`tests/core.rs` for zscreen, `tests/bulk.rs` for the other 3) and by run-time checks in the bench that sweeping the bulk size (1 to 2²⁰, including values around E and odd values) does not change the output, the `finalize` report, M, or Q.
+  - **Issue for the ρ lane** (measured below): the ρ kernel always computes the declared row count (currently 4096) per call, and masks rows that fall short to the identity element. If the bulk is smaller than 4096 or not a multiple of 4096, part of the rows of a kernel call are wasted (at bulk 64, 98% are padding rows). The Rust lane does not have this effect.
+  - **Cost of padding rows in the ρ lane** (2026-12-10, rhoc 1.7.0, zscreen, 8,000,000-item text file, `bpu run --quiet`, E=16384, 1 thread, run time (s) of 3 runs each. The machine had other load, and even Rust under the same conditions swung from 1.58 to 2.05 s):
 
-    | バルク | Rust のレーン | ρ のレーン |
+    | Bulk | Rust lane | ρ lane |
     |---|---|---|
     | 1024 | 1.74 / 1.98 / 1.98 | 3.05 / 3.20 / 3.24 |
     | 2048 | 1.74 / 2.05 / 1.76 | 2.43 / 2.11 / 2.08 |
@@ -129,641 +129,641 @@
     | 16384 | 1.61 / 1.89 / 1.57 | 1.59 / 1.85 / 1.56 |
     | 65536 | 1.62 / 1.90 / 1.58 | 1.86 / 1.77 / 1.55 |
 
-    出力は 12 通りすべてバイト単位で一致した。バルクが 4096 の倍数なら ρ と Rust は雑音の範囲で並ぶ。1024 では呼び出しの 3/4 が埋め行になり、ρ は約 1.7 倍の時間がかかる。6144 は 4096 の区間と、4096 に埋めた 2048 の区間が交互に来るので、その中間に落ちる。埋め行の無駄は予想どおりの向きと大きさで現れた。
-  - **決定（2026-12-10）: ρ のレーンを使う場合は、バルクサイズをカーネルの行数の倍数にする。既定値 4096 は今のカーネルの行数に合わせた値で、行数が変われば既定値もそれに合わせる。** Rust のレーンにはこの条件は関係なく、4096 は 4 本とも頭打ちの範囲内にある（topk の 10% を除く）。`src/main.rs` は `rho` 機能で、既定値がカーネル行数の倍数であることをコンパイル時に検査する。ユーザは `--bulk` で上書きできる。
-    - 埋め行のコスト（バルク 1024 で約 1.7 倍）は **zscreen のカーネルに固有の数字**である。カーネルの時間のうち、行数に比例して埋め行にも払われる部分（zscreen では約 6 割が比較格子）と、呼び出しの固定費（約 3 ns / 要素）の比で決まる。他のワークロードを ρ に載せたとき、同じ比率になるとは限らない。
-  - **判断基準の適用（決定前の記録）**: 「スループットが頭打ちになる最小値」は、Rust のレーンでは 4 本とも 16〜64 付近（aggregate は 1024 前後まで僅かに伸びる）。ただし ρ のレーンでは埋め行の無駄からカーネルの行数（4096）の倍数が有利になるはずで、既定値は ρ のレーンを測るまで決めない。**現在の既定値 4096 は、Rust のレーンでは 4 本とも頭打ちの範囲内（topk の 10% を除く）で、ρ のレーンの行数とも揃うので、当面据え置く。**
+    The output matched byte for byte in all 12 cases. When the bulk is a multiple of 4096, ρ and Rust are level within noise. At 1024, 3/4 of each call is padding rows, and ρ takes about 1.7× the time. At 6144, a 4096 segment and a 2048 segment padded to 4096 alternate, so it falls in between. The waste of padding rows appeared in the expected direction and size.
+  - **Decided (2026-12-10): when using the ρ lane, make the bulk size a multiple of the kernel's row count. The default 4096 is a value matched to the current kernel's row count, and if the row count changes, the default follows it.** This condition does not concern the Rust lane, and 4096 is within the plateau for all 4 (except topk's 10%). `src/main.rs` checks at compile time, under the `rho` feature, that the default is a multiple of the kernel row count. The user can override it with `--bulk`.
+    - The cost of padding rows (about 1.7× at bulk 1024) is **a number specific to zscreen's kernel**. It is determined by the ratio between the part of the kernel's time that is proportional to the row count and is also paid for padding rows (in zscreen, the comparison grid, about 60%) and the fixed cost of a call (about 3 ns / element). When other workloads are put on ρ, the ratio will not necessarily be the same.
+  - **Applying the criterion (record before the decision)**: "the smallest value at which throughput plateaus" is around 16 to 64 for all 4 on the Rust lane (aggregate grows slightly up to around 1024). However, on the ρ lane, the waste of padding rows should favor multiples of the kernel's row count (4096), and the default is not decided until the ρ lane is measured. **The current default 4096 is within the plateau for all 4 on the Rust lane (except topk's 10%), and also aligns with the ρ lane's row count, so it is kept for now.**
 
 
-## OPEN-4 : M を処理する並列レーンの本数 — ソフトウェアでの測定は完了。本数は F-3 で決める（2026-12-10）
+## OPEN-4 : Number of parallel lanes processing M — Measurement in software complete. The number is decided in F-3 (2026-12-10)
 
-- **何を決めるか**: ハードウェア実装における `contribute` レーンの本数と、merge 木の段数。
-- **なぜ先に決めないか**: 律速が入力帯域にあるのか演算にあるのかが、実測前には分からない。入力律速ならレーンを増やしても無駄になる。
-- **測定方法**: ソフトウェア実装で、スレッド数を振ってスループットを計測する。同時にプロファイラで、時間が入力のデコードに消えているか演算に消えているかを切り分ける。
-- **測定方法（追加）**: ρ レーンと Rust レーンの所要時間の差がどこから来るかを切り分ける。カーネルの各部（判定、和、極値、ヒストグラムの比較格子）を一つずつ外した版を測り、差の内訳を出す。入力の詰め替え（FX / X / MASK への書き込み）と呼び出しの固定費も別に測る。
-- **時間の内訳**（2026-12-09、`cargo run --release --example bulk -- --breakdown`、100 万件、バルク 4096、1 スレッド、Rust のレーン、要素あたり）:
+- **What to decide**: The number of `contribute` lanes in the hardware implementation, and the number of stages of the merge tree.
+- **Why not decide first**: Whether the bottleneck is input bandwidth or computation is not known before measurement. If input is the bottleneck, adding lanes is wasted.
+- **Method**: In the software implementation, sweep the thread count and measure throughput. At the same time, use a profiler to separate whether time is spent decoding input or computing.
+- **Method (addition)**: Separate where the difference in time taken between the ρ lane and the Rust lane comes from. Measure versions with each part of the kernel (verdict, sums, extrema, the histogram's comparison grid) removed one at a time, and produce a breakdown of the difference. Also measure separately the repacking of input (writing to FX / X / MASK) and the fixed cost of a call.
+- **Time breakdown** (2026-12-09, `cargo run --release --example bulk -- --breakdown`, 1,000,000 items, bulk 4096, 1 thread, Rust lane, per element):
 
-  | | テキストの解釈 | レーン（contribute / record / decide と合成） | エンジンの残り（advance、生きた M への合成、view） |
+  | | Text parsing | Lane (contribute / record / decide and merge) | Rest of the engine (advance, merge into the live M, view) |
   |---|---|---|---|
   | zscreen | 108 ns | 85 ns | 5 ns |
   | tsdetect | 98 ns | 11 ns | 46 ns |
   | topk | 102 ns | 134 ns | 3 ns |
-  | aggregate | 187 ns | 1,236 ns → **120 ns**（下記の修正後） | 0 ns |
+  | aggregate | 187 ns | 1,236 ns → **120 ns** (after the fix below) | 0 ns |
 
-  入力（テキストの解釈）律速なのは tsdetect（区間が 4 要素なのでエンジンの残りが効く）、計算律速なのは topk。zscreen は半々。aggregate は、`contribute` が要素ごとに 64 キー分の M（4 KB）を作って合成していたのが原因だった（測って確かめた。OPEN-3 の記録で見立てとしていたもの）。`Bss::absorb`（要素 1 個分の取り込み。定義は merge(m, merge(contribute, record))、上書き可、デバッグビルドで定義と照合）を足し、aggregate は 1 キーだけを更新する形で上書きした。レーンは 1,236 → 120 ns、CLI 全体は 1.24 → 0.38 秒。出力はバイト単位で変わらない。`absorb` を参照渡し（`&mut M`）で書いた最初の版では、上書きしない zscreen と topk のレーンが 22〜27% 遅くなった（15 回 × 2 巡の交互測定で再現）。値渡しにすると元に戻った（zscreen は僅かに速く、topk は同等）。
-- **判断基準**: 演算律速である場合のみ、レーン数を増やす。入力律速である場合、レーン数は 1〜2 に留め、入力段の改善を優先する。FPGA 実装では、合成後の面積とクロック周波数の制約内で最大本数を決める。
-- **実測ログ**:
-  - 2026-12-09 `zscreen`、合成データ 100 万件、1 スレッド、E=1024、バルク 4096、カーネル 4096 行: Rust レーン 0.18 秒、ρ レーン 0.33 秒（出力はバイト単位で一致）。ρ 側はヒストグラムのために行あたり 32 ビンの比較格子（4096 × 32）を作っており、これが差の主因という見立てはあるが、未計測であり断定しない。予備的な一点であり、律速の切り分け（入力デコードか演算か）はまだ行っていない。
-  - 2026-12-10 `zscreen` の ρ レーンの内訳（rhoc 1.7.0、`cargo run --release --features rho --example bulk -- --breakdown --only zscreen-rho`、100 万件、バルク 4096、1 スレッド）。カーネルの一部を自明な式に置き換えた版をそれぞれ作り、4 巡交互に測った（各巡 7 回の最良値、要素あたりの ns）。置き換えた版は M が正しくないので、時間の測定にだけ使う:
+  Input-bound (text parsing) is tsdetect (segments are 4 elements, so the rest of the engine matters), compute-bound is topk. zscreen is half and half. For aggregate, the cause was that `contribute` built an M for 64 keys (4 KB) per element and merged it (measured and verified; this was the conjecture in OPEN-3's record). `Bss::absorb` (taking in one element; defined as merge(m, merge(contribute, record)), overridable, checked against the definition in debug builds) was added, and aggregate overrides it with a form that updates only 1 key. The lane went 1,236 → 120 ns, and the whole CLI 1.24 → 0.38 s. The output does not change byte for byte. In the first version, which wrote `absorb` by reference (`&mut M`), the lanes of zscreen and topk, which do not override it, became 22 to 27% slower (reproduced in alternating measurements of 15 runs × 2 rounds). Passing by value restored them (zscreen slightly faster, topk the same).
+- **Criterion**: Increase the lane count only if compute-bound. If input-bound, keep the lane count at 1 to 2 and prioritize improving the input stage. In the FPGA implementation, decide the maximum count within the constraints of post-synthesis area and clock frequency.
+- **Measurement log**:
+  - 2026-12-09 `zscreen`, 1,000,000 items of synthetic data, 1 thread, E=1024, bulk 4096, kernel 4096 rows: Rust lane 0.18 s, ρ lane 0.33 s (output matches byte for byte). The ρ side builds a comparison grid of 32 bins per row (4096 × 32) for the histogram, and there is a conjecture that this is the main cause of the difference, but it is unmeasured and not asserted. This is a preliminary single point, and the bottleneck has not yet been separated (input decoding or computation).
+  - 2026-12-10 breakdown of `zscreen`'s ρ lane (rhoc 1.7.0, `cargo run --release --features rho --example bulk -- --breakdown --only zscreen-rho`, 1,000,000 items, bulk 4096, 1 thread). Versions were built each replacing part of the kernel with a trivial expression, and measured alternately in 4 rounds (best of 7 runs per round, ns per element). The replaced versions do not have a correct M, so they are used only for timing:
 
-    | 版 | ns / 要素 |
+    | Version | ns / element |
     |---|---|
-    | ρ、カーネル全部 | 62 / 69 / 66 / 65 |
-    | Rust のレーン（比較用） | 64 / 62 / 61 / 61 |
-    | ヒストグラム（D2、Z2、BIN、HIST）を外す | 22 / 25 / 24 / 25 |
-    | 和（limb の分割と 6 つの和）を外す | 49 / 50 / 48 / 49 |
-    | 極値（MAXF、MINF）を外す | 59 / 71 / 64 / 63 |
-    | 判定（PASS）を外す | 66 / 65 / 64 / 65 |
-    | 全部外す（入力の詰め替え、呼び出し、結果の読み出し） | 3 / 4 / 3 / 3 |
+    | ρ, full kernel | 62 / 69 / 66 / 65 |
+    | Rust lane (for comparison) | 64 / 62 / 61 / 61 |
+    | Histogram (D2, Z2, BIN, HIST) removed | 22 / 25 / 24 / 25 |
+    | Sums (limb splitting and the 6 sums) removed | 49 / 50 / 48 / 49 |
+    | Extrema (MAXF, MINF) removed | 59 / 71 / 64 / 63 |
+    | Verdict (PASS) removed | 66 / 65 / 64 / 65 |
+    | All removed (input repacking, call, reading results) | 3 / 4 / 3 / 3 |
 
-    - **ρ のレーンは Rust のレーンとほぼ同じ速さになった**（約 65 ns 対約 62 ns）。12-09 の 0.33 秒対 0.18 秒（rhoc 1.3.1、E=1024）は再現しなかった。1.3.1 は手元にないので、差が rhoc の版によるものかは確かめていない。
-    - **ρ のレーンの時間の約 6 割はヒストグラムの比較格子（4096 × 32）**。外すと約 40 ns 減る。12-09 の見立て（比較格子が主因）は、版が変わった後の測定で裏付けられた。和は約 16 ns、極値と判定は雑音に埋もれる。詰め替えと呼び出しの固定費は約 3 ns で小さい。各部の減りの合計（約 60 ns）は全体とほぼ合い、融合による相互作用は小さい。
-    - **zscreen はソフトウェアでは入力律速**：テキストの解釈が約 95 ns、レーンが約 65 ns。上の時間の内訳の表と合わせると、入力律速は zscreen、tsdetect、aggregate（修正後）の 3 本、計算律速は topk の 1 本。
-- **F-2 を閉じる時点の結論（2026-12-10）: 本数は F-3 で決める。** この項目が決めるのはハードウェアのレーン本数と merge 木の段数で、面積とクロック周波数の制約の中で決まる。ソフトウェアの測定で分かったのは、ソフトウェアでの律速（入力律速 3 本、計算律速 1 本）と、ρ のレーンの時間の内訳までである。これは F-3 で本数を決めるときの材料になる。
+    - **The ρ lane became about as fast as the Rust lane** (about 65 ns vs. about 62 ns). The 12-09 figures of 0.33 s vs. 0.18 s (rhoc 1.3.1, E=1024) did not reproduce. 1.3.1 is not at hand, so whether the difference is due to the rhoc version has not been verified.
+    - **About 60% of the ρ lane's time is the histogram's comparison grid (4096 × 32)**. Removing it cuts about 40 ns. The 12-09 conjecture (the comparison grid is the main cause) was borne out by measurement after the version changed. The sums are about 16 ns; the extrema and verdict are buried in noise. The fixed cost of repacking and the call is about 3 ns, small. The total of each part's reduction (about 60 ns) roughly matches the whole, and interaction from fusion is small.
+    - **zscreen is input-bound in software**: text parsing about 95 ns, the lane about 65 ns. Together with the time breakdown table above, input-bound are the 3 of zscreen, tsdetect, aggregate (after the fix), and compute-bound is the 1 of topk.
+- **Conclusion at the close of F-2 (2026-12-10): the number is decided in F-3.** What this item decides is the hardware lane count and the number of stages of the merge tree, which are decided within the constraints of area and clock frequency. What the software measurements revealed goes only as far as the bottleneck in software (3 input-bound, 1 compute-bound) and the breakdown of the ρ lane's time. This becomes material for deciding the number in F-3.
 
 
-## OPEN-5 : 浮動小数点か固定小数点か — 決定（2026-12-09、[bpu.md](bpu.md) 3.6 へ移した）
+## OPEN-5 : Floating point or fixed point — Decided (2026-12-09, moved to [bpu.md](bpu.md) 3.6)
 
-- **何を決めるか**: M および Q の数値フィールドを、単精度浮動小数点で持つか、固定小数点で持つか。
-- **なぜ先に決めないか**: 固定小数点はハードウェアコストを大きく下げるが、値域の設計を誤ると精度が崩れる。ワークロードごとの値域分布を知らずには決められない。
-- **測定方法**: OPEN-1 のワークロードについて、M / Q の各フィールドが取る値の範囲を実行時に記録する。浮動小数点版と固定小数点版の両方を実装し、判定結果（Pass / Drop）の一致率を測る。
-- **判断基準**: 判定結果が全テストベクトルで完全一致するなら固定小数点を採用する。一致しない場合、不一致がどのフィールドに起因するかを特定し、そのフィールドのみ浮動小数点を残す。
-- **既知の注意点**: ランキングに用いる値は、シグモイドのような飽和する関数を通さず、生のスコアのまま比較する。飽和すると順序が失われ、安定ソートが入力順に退化する。
-- **実測ログ**（2026-12-09、`bench/numerics.rs`、`cargo run --release --example numerics`）:
-  - **方法**: 本番の関数をフィールドごとに数値形式を選べる形で写し（f64 = 今の参照、f32、固定小数点 F ビット = F ∈ {8, 12, 16, 20, 24, 32, 40}）、100 万件で E=1 の結果を比べた。固定小数点は「格納するたびに 2^-F の格子に丸める」模擬であり、**フィールドの格納精度を測っている。演算内部の固定小数点演算は模擬していない。** 全フィールド f64 の写しが本番と 1 ビットも違わないことを最初に確かめてから比べた（ずれていたら測定は止まる）。
-  - **浮動小数点の状態を持つのは 2 本だけ**: topk と aggregate の状態は整数のみ。zscreen の M も整数で、**判定は整数の境界 lo, hi だけを読むので、どの数値形式でも判定は変わらない**。zscreen で数値形式が効くのは Q（EWMA の平均・分散）と View の分散の逆数で、これは `record` が書くヒストグラムにだけ届く。tsdetect は Q（基準の平均・分散、CUSUM 2 本）がすべて浮動小数点で、判定を直接決める。
-  - **tsdetect（判定）**、値 10 前後・σ ≈ 0.577 のデータで、判定が f64 と異なる要素数 / 検出数（f64 で 165）:
+- **What to decide**: Whether to hold the numeric fields of M and Q in single-precision floating point or in fixed point.
+- **Why not decide first**: Fixed point greatly lowers hardware cost, but if the value range is designed wrongly, precision breaks down. It cannot be decided without knowing the distribution of value ranges per workload.
+- **Method**: For the workloads of OPEN-1, record at run time the range of values each field of M / Q takes. Implement both a floating-point version and a fixed-point version, and measure the match rate of verdict results (Pass / Drop).
+- **Criterion**: If the verdict results match exactly on all test vectors, adopt fixed point. If they do not match, identify which field causes the mismatch, and keep floating point for that field only.
+- **Known caveat**: Values used for ranking are compared as raw scores, without passing through a saturating function such as a sigmoid. Saturation loses the order, and a stable sort degenerates to input order.
+- **Measurement log** (2026-12-09, `bench/numerics.rs`, `cargo run --release --example numerics`):
+  - **Method**: production functions were copied into a form where the numeric format can be chosen per field (f64 = the current reference, f32, fixed point F bits = F ∈ {8, 12, 16, 20, 24, 32, 40}), and the results with E=1 on 1,000,000 items were compared. Fixed point is simulated as "round to the 2^-F grid at every store", and **this measures the storage precision of the fields. Fixed-point arithmetic inside operations is not simulated.** Before comparing, it was first checked that the all-f64 copy does not differ from production by a single bit (if it deviated, the measurement stops).
+  - **Only 2 hold floating-point state**: the states of topk and aggregate are integers only. zscreen's M is also integers, and **the verdict reads only the integer bounds lo, hi, so the verdict does not change under any numeric format**. Where the numeric format matters in zscreen is Q (EWMA mean and variance) and View's reciprocal of the variance, and these reach only the histogram that `record` writes. tsdetect's Q (the baseline's mean and variance, and 2 CUSUMs) is all floating point and directly determines the verdict.
+  - **tsdetect (verdict)**, on data with values around 10 and σ ≈ 0.577, number of elements whose verdict differs from f64 / detection count (165 with f64):
 
-    | フィールド | f32 | 固定 .8 | 固定 .12 | 固定 .16 以上 |
+    | Field | f32 | fixed .8 | fixed .12 | fixed .16 and above |
     |---|---|---|---|---|
-    | mean のみ | 0 | 484 / 165 | 31 / 165 | 0 / 165 |
-    | var のみ | 0 | 1,302 / **161** | 36 / 165 | 0 / 165 |
-    | up のみ | 0 | 5 / 165 | 0 / 165 | 0 / 165 |
-    | down のみ | 0 | 3 / 165 | 0 / 165 | 0 / 165 |
-    | 全フィールド同時 | 0 | 1,319 / **161** | 61 / 165 | 0 / 165 |
+    | mean only | 0 | 484 / 165 | 31 / 165 | 0 / 165 |
+    | var only | 0 | 1,302 / **161** | 36 / 165 | 0 / 165 |
+    | up only | 0 | 5 / 165 | 0 / 165 | 0 / 165 |
+    | down only | 0 | 3 / 165 | 0 / 165 | 0 / 165 |
+    | all fields at once | 0 | 1,319 / **161** | 61 / 165 | 0 / 165 |
 
-    値 1000 前後・σ ≈ 57.7（同じデータの 100 倍）では、固定 .8 で 1 要素、.12 以上で 0。**必要な小数ビット数はデータの尺度（σ）に対して決まる**。精度に敏感なのは基準の mean と var（var は小さな差の二乗を積み上げる）で、CUSUM の up / down は .12 で足りる。各フィールドの最大絶対値は mean 10.5、var 0.47、up 11.0、down 10.7（σ ≈ 0.577 の場合）。
-  - **zscreen（ヒストグラム）**、σ ≈ 1 で 2% が 20 倍の外れ値のデータで、別のビンに記録された要素数（100 万件中）:
+    With values around 1000 and σ ≈ 57.7 (the same data × 100), 1 element at fixed .8, 0 at .12 and above. **The number of fraction bits needed is determined relative to the data's scale (σ)**. Sensitive to precision are the baseline's mean and var (var accumulates squares of small differences); CUSUM's up / down are fine with .12. The maximum absolute value of each field is mean 10.5, var 0.47, up 11.0, down 10.7 (for σ ≈ 0.577).
+  - **zscreen (histogram)**, on data with σ ≈ 1 and 2% outliers at 20×, number of elements recorded in a different bin (out of 1,000,000 items):
 
-    | フィールド | f32 | 固定 .8 | .12 | .16 | .20 | .24 | .32 |
+    | Field | f32 | fixed .8 | .12 | .16 | .20 | .24 | .32 |
     |---|---|---|---|---|---|---|---|
     | mean | 0 | 12,106 | 745 | 39 | 2 | 1 | 0 |
     | var | 0 | 4,064 | 230 | 14 | 3 | 0 | 0 |
     | inv_var | 0 | 1,712 | 99 | 7 | 1 | 0 | 0 |
 
-    ヒストグラムを完全に一致させるには mean に 32 ビット、var と inv_var に 24 ビットが要る。ビンの境界のすぐ近くにある要素が、格納精度の差で隣のビンに移る。各フィールドの最大絶対値は mean 1.27、var 31.5、inv_var 41.9。
-  - **判断基準の適用**: 基準は「判定結果（Pass / Drop）が全テストベクトルで完全一致するなら固定小数点を採用する」。
-    - zscreen: 判定はどの形式でも一致する（整数の経路だけで決まる）。ヒストグラムは判定ではなく記録なので基準の対象外。ただし記録を f64 と完全一致させたいなら mean は .32、var と inv_var は .24 が要る。それでよいかはヒストグラムの用途（後段）が決める。
-    - tsdetect: 全フィールド同時に固定 .16 で判定が完全一致（このデータ尺度で）。**固定小数点を採用できる。** ただしフィールドの形式はデータの尺度に対して決まるので、ワークロードの型パラメータ（入力の値域と σ の想定）として持つ必要がある。
-    - topk、aggregate: 浮動小数点の状態がないので対象外。
-    - 予想されていた「フィールドごとの混在」は、判定の側では起きなかった（tsdetect は全フィールド固定で足りる）。混在の必要が出たのは記録の側（zscreen のヒストグラムが mean に 32 ビットを要する）で、それは判定ではなく後段の要求で決まる。
-  - **注意**: データ 1 組（尺度 2 通り）での結果。格納の丸めだけを模擬しており、演算内部の丸め（固定小数点の乗算の切り捨てなど）は入っていない。F-3 で回路の演算幅を決めるときに、演算内部まで含めて差動テストで確かめる。
-- **F-3 で分かったこと（2026-12-11、DESIGN-8）**: 回路では、宣言する幅が周波数に直結する。「ビット幅はワークロードが宣言する」という決定の、もう一つの裏付けになる。
-  - **幅は周波数を決める。** ρ の回路は 64 ビットの積を 1 段で組むので、積の段の速さはセルの幅で決まる。zscreen の contribute の積（qll）を単独で ECP5-85k に配置配線すると、64.16 で 59.1 MHz（乗算器 13）、40.0 で 73.8 MHz（6）、34.0 で 89.9 MHz（3）だった。必要な幅（limb の積は符号を含めて 34 ビット）より広く取ると、その分だけ遅くなり、乗算器も増える。
-  - **回路では、宣言すべき場所がソフトと違う。** ソフトでは幅は M・Q のフィールドの型だった。回路では、M のレジスタの幅（Bluespec で宣言）のほかに、ρ のプログラムごとの W.F（rhoc の回路は 1 つのプログラムで 1 つの幅）を宣言する。zscreen の record は、x と 1/var の値域から 64.28 を要し、さらに View が 1/var の尺度を 4ᵏ でそろえる必要があった（記録の精度。判定は 64.16 で足りる）。
-  - **回路には浮動小数点がない**（[bpu.md](bpu.md) 3.6）ので、幅の宣言を誤ると判定が変わる（32.16 で 4096 件中 1,243 件）。
-  - 今の zscreen の回路は、7 つのプログラムをすべて 64 ビットのセルで作っている（record の 64.28 と、他の 64.16）。プログラムごとに必要な幅まで狭めるのは、周波数を上げたいときの手段として残してある（急がない）。
+    Making the histogram match exactly needs 32 bits for mean and 24 bits for var and inv_var. Elements very close to a bin boundary move to the neighboring bin due to differences in storage precision. The maximum absolute value of each field is mean 1.27, var 31.5, inv_var 41.9.
+  - **Applying the criterion**: the criterion is "if the verdict results (Pass / Drop) match exactly on all test vectors, adopt fixed point".
+    - zscreen: the verdict matches under every format (it is determined by the integer path alone). The histogram is a record, not a verdict, so it is outside the criterion. However, to make the record match f64 exactly, mean needs .32 and var and inv_var need .24. Whether that is acceptable is decided by the histogram's use (downstream).
+    - tsdetect: with all fields at fixed .16 at once, the verdict matches exactly (at this data scale). **Fixed point can be adopted.** However, the field format is determined relative to the data's scale, so it must be held as a type parameter of the workload (the assumed input value range and σ).
+    - topk, aggregate: no floating-point state, so not applicable.
+    - The expected "per-field mix" did not occur on the verdict side (tsdetect is fine with all fields fixed). The need for a mix arose on the record side (zscreen's histogram needs 32 bits for mean), and that is determined by downstream requirements, not by the verdict.
+  - **Caveat**: results on 1 dataset (2 scales). Only rounding at storage is simulated; rounding inside operations (such as truncation in fixed-point multiplication) is not included. When the circuit's operation widths are decided in F-3, this is to be checked with differential tests, including inside operations.
+- **What F-3 revealed (2026-12-11, DESIGN-8)**: in the circuit, the declared width maps directly to frequency. This is one more support for the decision that "the workload declares the bit widths".
+  - **Width determines frequency.** The ρ circuit builds a 64-bit product in 1 stage, so the speed of the product stage is determined by the cell width. Placing and routing zscreen's contribute product (qll) alone on ECP5-85k gave 59.1 MHz at 64.16 (13 multipliers), 73.8 MHz at 40.0 (6), and 89.9 MHz at 34.0 (3). Taking a width wider than needed (the limb product is 34 bits including sign) makes it slower by that much, and also increases multipliers.
+  - **In the circuit, where to declare differs from software.** In software, the width was the type of the M and Q fields. In the circuit, besides the widths of M's registers (declared in Bluespec), the W.F of each ρ program is declared (rhoc's circuit has 1 width per program). zscreen's record needs 64.28 from the value ranges of x and 1/var, and in addition View had to align the scale of 1/var by 4ᵏ (for the record's precision; the verdict is fine with 64.16).
+  - **The circuit has no floating point** ([bpu.md](bpu.md) 3.6), so if the width declaration is wrong, the verdict changes (1,243 of 4096 items at 32.16).
+  - The current zscreen circuit builds all 7 programs with 64-bit cells (64.28 for record, 64.16 for the others). Narrowing each program to the width it needs is left as a means for when frequency needs raising (not urgent).
 
-## OPEN-6 : Q の実際の表現力要求
+## OPEN-6 : What expressiveness Q actually requires
 
-- **何を決めるか**: ρ に逐次構文を足す（DESIGN-2 の (A) への移行）価値があるか。
-- **なぜ先に決めないか**: Q が実際にどこまでの表現力を要するかは、ワークロードを書いてみるまで分からない。F-1 は (C) で進め、移行の判断はこの実測に委ねる。
-- **測定方法**: OPEN-1 の 4 本それぞれで、Q（`advance`）が実際に必要とする演算を記録する。`◈` で書ける範囲（`+ × max min` の走査）に収まるか、状態機械が要るか、非線形更新が要るかを分類する。
-- **判断基準**（2026-12-09 改訂）: **Q が空でないワークロードのうち** `◈` の範囲に収まる割合で判断する。大半が収まるなら (A) の投資は見合わない。過半が状態機械を要するなら、ρ への carry 構文追加を検討する。Q が空のワークロードは数に入れない（それは「収まる」のではなく「Q がない」）。判断には Q を持つワークロードが 4 本以上要る。
-  - 改訂前の基準（4 本中 3 本以上が `◈` に収まるなら見合わない）: Q の有無を区別しておらず、Q が空のワークロードを「収まる」側に数えていた。
-- **実測ログ**:
-  - 2026-12-09 `zscreen`: Q は EWMA の平均と分散。状態機械は要らない。ただし分散の更新が「平均との差の二乗」を含む非線形な漸化式なので、`◈`（`+ × max min` の走査）には素直には収まらない。平均だけなら定数係数の一次漸化式で、アフィン写像の合成（結合的・非可換）として書ける。
-  - 2026-12-09 `tsdetect`: Q は状態機械を要する（警報 NORMAL / ALARM のヒステリシス）うえに、非線形な更新を要する（基準の平均・分散の更新を警報状態で止める。CUSUM の 0 下限と上限）。**`◈` の範囲には収まらない**。部分ごとには合成可能な形がある（CUSUM 単体は max-plus のアフィン写像で、合成は結合的だが非可換。警報の状態機械単体は有限集合上の写像で、これも結合的だが非可換）。しかし基準の更新が警報で止まり、その基準が CUSUM に入るという結合のために、全体には小さな合成可能な形がない。
-  - 2026-12-09 `topk`: Q は空。逐次に依存するものが何もない。判定の対象としては `◈` の範囲に（自明に）収まる側に数える。
-  - 2026-12-09 `topk`（M 側の表現力、記録として）: 上位 K の合成は整列を要する。整列（sort / grade）は ρ が方針として外しているため、topk の M 側は zscreen のようには ρ カーネルに素直に書けない。K 回の「最大値を取り出して除く」を展開すれば書ける見込みはあるが（重複は個数を数えて扱う）、未検証。ρ カーネルを持つのは今のところ zscreen だけ。
-  - topk の M 側を **ρ には載せない**（2026-12-09 決定）。F-2 の目的は OPEN を埋めることで、全ワークロードを ρ に載せることではない。
-    - 載らなかった理由: 上位 K の維持は「整列済みの K 個への要素ごとの挿入」で、配列全体の式ではなく、レーン内で順に進む構造である。ρ は整列を方針として持たず、ループも再帰も持たない。
-    - K 回展開案の見積もり: 1 回の取り出しは「区間の最大値（`◇>`）、それと等しい要素の個数（`◇+ ind(X = max)`）、それを除くマスク」で区間を 1〜2 回掃く。K 回で区間を K〜2K 回掃くことになり、K=32 で zscreen の 1 回分のおよそ 30〜60 倍、K=256 で 250〜500 倍。ソースは関数 1 つの呼び出しを K 行並べる形で、K に比例して膨らむ。
-    - ハードウェアでは逆に自然な形である（K 個の比較器を並べた挿入、systolic な整列列）。「M 側でも ρ に素直に乗らない形がある。それは配列の式ではなく、要素ごとの挿入で状態を保つ形である」という事実を、OPEN-4 と将来の ρ サブセット定義への情報として残す。
-  - **判断基準の書き直し（予定、4 本揃った時点で確定）**: 今の基準は Q の有無を区別していない。`◈` に収まるのは Q が空のワークロードだけで、それは「収まる」のではなく「Q がない」。基準は **Q が空でないワークロードのうち、`◈` に収まる割合** で判断する形に書き直す。現時点で Q が空でないのは zscreen と tsdetect で、どちらも `◈` に収まらない（zscreen は非線形、tsdetect は状態機械）。(a) も Q が空なら、4 本揃っても Q を持つサンプルは 2 本のままで、OPEN-6 は **F-2 では決まらず、5 本目以降に持ち越し** になる見込み。それも結論として記録する。
-  - 2 本の時点: `◈` に収まったものは 0 本。状態機械を要したのは 1 本（tsdetect）。判断基準（3 本以上が `◈` に収まるなら (A) は見合わない、過半が状態機械なら carry 構文を検討）に対しては、まだどちらとも言えない。ただし「`◈` に収まる」側が 3 本に届く道は、残り 2 本がともに収まっても 2 本までなので、**既に閉じている**。
-  - 2026-12-09 `aggregate`: Q は空。
-  - **4 本の時点の結論: 決まらなかった。** 判断基準を「Q が空でないワークロードのうち `◈` に収まる割合」に書き直した（下の判断基準を参照）。Q を持つのは zscreen と tsdetect の 2 本で、どちらも `◈` に収まらない（zscreen は非線形な漸化式、tsdetect は状態機械と非線形更新）。topk と aggregate は Q が空なので数に入らない。サンプル 2 本の暫定結論は「Q を持つワークロードは `◈` に収まらない」だが、2 本では判断しない。**OPEN-6 は F-2 では決まらず、5 本目以降に持ち越す。** 次に足すワークロードは、Q を持つものを優先する。
-  - 2026-12-10 ρ 側の変化: rhoc 1.5.0 で `⍀`（walk、軸に沿って状態を運ぶ構文）が入り、1.6.0 で回路に対応した。この項目の問い「ρ に逐次構文を足す価値があるか」は、ρ が自分の判断で足したため、問いとしては成り立たなくなった。残るのは「BPU の Q を ρ の walk で書くか」で、これは未決定。材料は表現力ではなく速さになる：回路の walk は 1 項目ごとに 1 ラウンドずつ順に回す（rhoc 3387198）。Q の更新は逐次なので、どの実装でも 1 項目 1 ステップであることは変わらない。比べるべきは、1 ラウンドに何クロックかかるかと、Bluespec で手で書いた場合との差である。測っていない。
-  - 2026-12-11 `zscreen`（回路）: **Q は Bluespec のレジスタとルールで書いた。walk は使っていない**（`hw/bsv/ZScreenQ.bsv`、DESIGN-8 実測 10）。理由は次の 2 つ。
-    - **配列の式にならない**: Q は前の項目の Q を読む漸化式である。しかも区間の中で閉じず、到着順に 1 件ずつ、区間をまたいで進み続ける。ρ の回路はフレームごとにリセットされる（DESIGN-8）ので、フレームをまたぐ状態はどのみち ρ の外に置くことになる。
-    - **1 クロックに 1 件のループに収まる**: ループに乗るのは、平均の引き算・シフト・足し算と、分散の足し算・シフト・引き算だけである。二乗は d だけを読むので、ループの外のパイプラインに出せる。どの演算をループに乗せ、どれを外に出すかは書き手が決めることで、Bluespec ならそのまま書ける。
-    - walk で書いた場合の速さは測っていない（回路の walk は 1 項目ごとに 1 ラウンド、rhoc 3387198）。比べてはいない。
-    - **tsdetect の Q を回路にするときの判断材料**: 同じ 2 点を確かめる。前の項目の Q から次の Q までのループに何が乗るか。ループの外に出せる演算は何か。tsdetect には警報の状態機械と Newton 2 ステップがあり、基準の更新は警報で止まる。そのため、ループに乗る演算は zscreen より重くなる見込みである（見立て）。
-  - 2026-12-11 `tsdetect`（回路にする前の判断）: **Q は Bluespec で、積 1 つを 1 段とする多段の形で書く。walk は使わない。** zscreen とは別の理由で、同じ結論になった。
-    - **直列の依存は、書く言語では変わらない**: 前の項目の Q から次の Q までのループに、Newton 2 段の 6 つの積と、次の項目の σ = var·y の積が直列に並ぶ（40 ビット超の幅の積が 7 つ以上）。回路の walk は 1 件に 1 ラウンドで、ラウンドの長さはこのループの深さそのものなので、ρ に任せても短くならない。これは tsdetect の定義（1 件に Newton 2 段、警報で止まる基準）が持つ依存である。α の表引きは律速しない。添字は件数のカウンタなので前もって引け、α を使う 3 つの積は前の項目の平均と分散だけで計算できるので、警報の判定と並べて両方の候補を作り、警報で選べる。
-    - **幅が収まらない**: ρ の 1 つのプログラムは 64 ビットまでで、W.F も 1 つである。分散は宣言から 31.40 = 71 ビット要るので、速さで比べる以前に、そのままでは書けない（分散だけ指数を別に持てば別だが、それは Q の表現を変えることになる）。
-    - **2 本の理由の違い**: zscreen は「配列の式にならない」「区間をまたいで進むのに、ρ はフレームごとにリセットする」。tsdetect は「直列の依存は言語では変わらない」「幅が収まらない」。理由が違うまま結論が一致したことを、OPEN-6 の材料として残す。
-  - 3 本の時点: `◈` に収まるのは topk の 1 本（Q が空なので自明に）。状態機械を要したのは tsdetect の 1 本。zscreen は状態機械は要らないが非線形で `◈` に収まらない。「過半が状態機械」にも届いていない。残り (a) 集計のみは Q が空になる見込みが高く、その場合でも 4 本中 2 本しか `◈` に収まらず、判断基準のどちらにも当たらない。**基準の二択の間（どちらでもない）に落ちる可能性が高い**ので、4 本揃った時点で基準の書き方を見直す必要があるかもしれない。
+- **What to decide**: Whether it is worth adding sequential constructs to ρ (moving to (A) of DESIGN-2).
+- **Why not decide first**: How much expressiveness Q actually needs is not known until the workloads are written. F-1 proceeds with (C), and the decision to move is left to this measurement.
+- **Method**: For each of the 4 workloads of OPEN-1, record the operations that Q (`advance`) actually needs. Classify whether it fits within what `◈` can write (a scan of `+ × max min`), needs a state machine, or needs nonlinear updates.
+- **Criterion** (revised 2026-12-09): Decide by the fraction, **among the workloads whose Q is not empty**, that fit within `◈`. If most fit, the investment in (A) does not pay. If a majority need a state machine, consider adding a carry construct to ρ. Workloads with an empty Q are not counted (they do not "fit"; they "have no Q"). The decision needs 4 or more workloads that have a Q.
+  - The criterion before the revision (if 3 or more of the 4 fit in `◈`, it does not pay): it did not distinguish whether there is a Q, and counted workloads with an empty Q on the "fits" side.
+- **Measurement log**:
+  - 2026-12-09 `zscreen`: Q is the EWMA mean and variance. No state machine is needed. However, the variance update is a nonlinear recurrence containing "the square of the difference from the mean", so it does not fit straightforwardly in `◈` (a scan of `+ × max min`). The mean alone is a first-order linear recurrence with constant coefficients and can be written as a composition of affine maps (associative, non-commutative).
+  - 2026-12-09 `tsdetect`: Q needs a state machine (hysteresis of the alarm NORMAL / ALARM) and, on top of that, nonlinear updates (the updates of the baseline mean and variance stop in the alarm state; the 0 floor and the upper limit of CUSUM). **It does not fit within `◈`.** Some parts have composable forms (CUSUM alone is a max-plus affine map whose composition is associative but non-commutative; the alarm state machine alone is a map on a finite set, also associative but non-commutative). But because of the coupling, in which the baseline update stops on alarm and that baseline feeds CUSUM, the whole has no small composable form.
+  - 2026-12-09 `topk`: Q is empty. Nothing depends on sequence. For the verdict, it is counted on the side that (trivially) fits within `◈`.
+  - 2026-12-09 `topk` (expressiveness on the M side, for the record): composing the top K requires sorting. Sorting (sort / grade) is excluded from ρ as a matter of policy, so topk's M side cannot be written straightforwardly as a ρ kernel the way zscreen can. It may be writable by unrolling K rounds of "take out the maximum and remove it" (handling duplicates by counting them), but this is unverified. So far only zscreen has a ρ kernel.
+  - topk's M side is **not put on ρ** (decided 2026-12-09). The goal of F-2 is to fill in the OPENs, not to put every workload on ρ.
+    - Why it did not fit: maintaining the top K is "element-by-element insertion into K sorted values", a structure that proceeds in order within a lane, not an expression over a whole array. ρ has no sorting as a matter of policy, and has neither loops nor recursion.
+    - Estimate for the K-round unrolling proposal: one extraction sweeps the segment 1 to 2 times: "the segment's maximum (`◇>`), the count of elements equal to it (`◇+ ind(X = max)`), and a mask that removes them". K rounds sweep the segment K to 2K times: at K=32 about 30 to 60 times one zscreen pass, at K=256 250 to 500 times. The source would be K lines each calling one function, growing in proportion to K.
+    - In hardware, conversely, it is the natural form (insertion with K comparators in a row, a systolic sorting array). The fact that "on the M side too there are forms that do not fit straightforwardly on ρ; they are not array expressions but forms that keep state by element-by-element insertion" is kept as information for OPEN-4 and a future definition of a ρ subset.
+  - **Rewriting the criterion (planned, to be fixed once all 4 are in)**: The current criterion does not distinguish whether there is a Q. Only workloads with an empty Q fit in `◈`, and those do not "fit"; they "have no Q". The criterion is to be rewritten to decide by **the fraction, among workloads whose Q is not empty, that fit in `◈`**. At present the workloads with a non-empty Q are zscreen and tsdetect, and neither fits in `◈` (zscreen is nonlinear, tsdetect is a state machine). If (a) also has an empty Q, then even with all 4 in there are still only 2 samples with a Q, and OPEN-6 is expected to be **not decided in F-2 and carried over to the 5th workload and beyond**. That too is recorded as a conclusion.
+  - At 2 workloads: 0 fit in `◈`. 1 needed a state machine (tsdetect). Against the criterion (if 3 or more fit in `◈`, (A) does not pay; if a majority need a state machine, consider a carry construct), nothing can be said yet either way. However, the path for the "fits in `◈`" side to reach 3 is **already closed**, since even if both remaining workloads fit, it reaches only 2.
+  - 2026-12-09 `aggregate`: Q is empty.
+  - **Conclusion at 4 workloads: not decided.** The criterion was rewritten to "the fraction, among workloads whose Q is not empty, that fit in `◈`" (see the criterion below). The 2 workloads with a Q are zscreen and tsdetect, and neither fits in `◈` (zscreen is a nonlinear recurrence, tsdetect a state machine plus nonlinear updates). topk and aggregate have an empty Q and are not counted. The provisional conclusion from 2 samples is "workloads with a Q do not fit in `◈`", but no decision is made on 2. **OPEN-6 is not decided in F-2 and is carried over to the 5th workload and beyond.** The next workload to add should preferably be one with a Q.
+  - 2026-12-10 change on the ρ side: rhoc 1.5.0 added `⍀` (walk, a construct that carries state along an axis), and 1.6.0 made it work in circuits. This item's question, "is it worth adding sequential constructs to ρ", no longer stands as a question, because ρ added one on its own judgment. What remains is "whether to write BPU's Q with ρ's walk", and this is undecided. The material for it is speed, not expressiveness: a circuit walk runs one round per item, in order (rhoc 3387198). Q's update is sequential, so one step per item holds in any implementation. What should be compared is how many clocks one round takes, and the difference from writing it by hand in Bluespec. Not measured.
+  - 2026-12-11 `zscreen` (circuit): **Q was written with Bluespec registers and rules. Walk is not used** (`hw/bsv/ZScreenQ.bsv`, DESIGN-8 Measurement 10). There are two reasons.
+    - **It is not an array expression**: Q is a recurrence that reads the previous item's Q. Moreover, it does not close within a segment; it keeps advancing one item at a time in arrival order, across segments. ρ's circuits are reset every frame (DESIGN-8), so state that spans frames has to be placed outside ρ anyway.
+    - **It fits in a loop of one item per clock**: what rides the loop is only the mean's subtraction, shift, and addition, and the variance's addition, shift, and subtraction. The square reads only d, so it can be moved out to a pipeline outside the loop. Which operations ride the loop and which go outside is the writer's decision, and in Bluespec it can be written as is.
+    - The speed when written with walk was not measured (a circuit walk is one round per item, rhoc 3387198). No comparison was made.
+    - **Material for deciding when tsdetect's Q goes into a circuit**: check the same two points. What rides the loop from the previous item's Q to the next Q. Which operations can be moved outside the loop. tsdetect has the alarm state machine and 2 Newton steps, and the baseline update stops on alarm. So the operations riding the loop are expected to be heavier than zscreen's (conjecture).
+  - 2026-12-11 `tsdetect` (decision before putting it in a circuit): **Q is written in Bluespec, in a multi-stage form with one product per stage. Walk is not used.** The same conclusion as zscreen, reached for different reasons.
+    - **The serial dependency does not change with the language it is written in**: in the loop from the previous item's Q to the next Q, the 6 products of the 2 Newton stages and the product σ = var·y for the next item lie in series (7 or more products wider than 40 bits). A circuit walk is one round per item, and the length of a round is exactly the depth of this loop, so leaving it to ρ does not make it shorter. This is a dependency inherent in tsdetect's definition (2 Newton stages per item, a baseline that stops on alarm). The α table lookup is not the bottleneck. The index is the item counter, so it can be looked up in advance, and the 3 products that use α can be computed from the previous item's mean and variance alone, so both candidates can be built alongside the alarm decision and chosen by the alarm.
+    - **The width does not fit**: one ρ program is limited to 64 bits and has a single W.F. The variance needs 31.40 = 71 bits from the declaration, so before even comparing speed, it cannot be written as is (unless the variance alone carries a separate exponent, but that changes how Q is represented).
+    - **How the two reasons differ**: for zscreen, "it is not an array expression" and "it advances across segments, but ρ resets every frame". For tsdetect, "the serial dependency does not change with the language" and "the width does not fit". That the conclusions agreed while the reasons differed is kept as material for OPEN-6.
+  - At 3 workloads: only topk fits in `◈` (trivially, since Q is empty). Only tsdetect needed a state machine. zscreen needs no state machine but is nonlinear and does not fit in `◈`. "A majority need a state machine" is not reached either. The remaining (a) aggregation-only is likely to have an empty Q, and even then only 2 of the 4 fit in `◈`, matching neither side of the criterion. **It is likely to fall between the two choices of the criterion (neither)**, so the way the criterion is written may need revisiting once all 4 are in.
 
-## OPEN-7 : エポック長 E
+## OPEN-7 : Epoch length E
 
-- **何を決めるか**: 凍結値（View）を取り直す間隔 E（要素数）。ワークロードごとの値。
-- **なぜ先に決めないか**: E は意味論に現れる（[bss.md](bss.md) 2.3）。E が小さいほど `record` と `decide` が読む状態は新鮮だが、エポック境界ごとにレーンの部分 M を合成して View を計算し配り直すため並列性が落ちる。大きいほど逆である。どこで釣り合うかはワークロードの統計的性質に依存する。
-- **測定方法**: OPEN-1 の 4 本で E を振り、`record` の記録値が逐次版（E = 1）からどれだけずれるか、およびスループットを測る。
-- **判断基準**（2026-12-09 改訂）: 判定基準は普遍的には書けない。**各ワークロードが、E=1（逐次版）に対して何が保たれていればよいかを許容誤差として宣言し、それを満たす最大の E を取る。** 許容誤差はそのワークロードの用途から決まる。
-  - `zscreen`: 判定が E=1 と異なる要素が全体の 0.01% 未満。異なるのは閾値のごく近傍の要素であり、どちらに転んでも前段フィルタとしての実害がないため。
-  - `tsdetect`: 検出した異常の数が E=1 と完全に一致する。検出の取りこぼしは用途そのものを損なうため。
-  - `topk`: E=1 の候補を 1 つも取りこぼさず、余分な候補が E=1 の候補数の 10% 未満。**10% は根拠のない置き値**であり、後段の処理が受け入れられる余分の量で決まる。BPU 単体では決められず、F-2 の後も未決定のまま残る。
-  - 許容誤差の出所: 前段フィルタの許容誤差は、前段ではなく **後段が決める**（[bpu.md](bpu.md) 10 章）。zscreen と tsdetect の許容誤差も、本来は後段の要求から来るべきもので、ここに書いた値は後段を想定した仮置きである。
-  - 改訂前の基準（判定が全要素で一致する最大の E）は、一致を厳密な同一性で定義したために `zscreen` も E=1 にしてしまい、壊れていた。
-- **暫定値**（下記の実測から、新しい基準で、DESIGN-7 の立ち上がりの境界のもとで）: `zscreen` は 16384（測った範囲の上端。それ以上は未計測）、`tsdetect` は 4、`topk` は 64、`aggregate` は任意（4096 を置いた）。どちらも 2 の冪だけを測った値で、合成データ 1 組での結果。スループット側（E を上げる利得）はまだ測っていない。
-- **実測ログ**:
-  - 2026-12-09 `bench/epochs.rs`（`cargo run --release --example epochs`）による **要素ごとの比較**（E=1 が基準）。
-    - `zscreen`（100 万件、2% が 20 倍の外れ値、E=1 で 11,322 件通過）: 判定が E=1 と異なる要素数は E=2 → 1、E=8 → 2、E=64 → 3、E=256 → 7、E=1024 → 24（0.002%）、E=4096 → 51、E=16384 → 196。
-    - `tsdetect`（100 万件、長さ 1/5/20/100/400・大きさ 3.5σ/7σ の段差を 195 個注入、E=1 で 165 個検出。取り逃した 30 個はすべて長さ 1）: 異なる要素数は E=2 → 215、E=8 → 1,501、E=64 → 10,971（1.1%）、E=1024 → 48,993（4.9%）。検出数（E=1 で検出したもののうち）は E≤4 で 165/165、E=8 で 164、E=32 で 160、E=64 で 140、E=256 で 79、E=1024 で 27。検出の遅れの増分は平均でおよそ E/2、最大 E−1（凍結した警報状態を次の境界まで読めないため）。E が大きいと、異常が終わった後の要素をまとめて通し、異常中の要素を落とす。
-    - 旧基準の適用（記録として残す）: 「判定が逐次版と全要素で一致する範囲の最大 E」を字義どおりに当てると `tsdetect` も `zscreen` も E=1 になった（zscreen は E=2 で 1 要素異なる）。これを受けて判断基準を許容誤差の宣言に改訂した。
-    - 新基準の適用: `zscreen`（0.01% 未満）は E=4096 で 0.005%、E=16384 で 0.020% なので 4096。`tsdetect`（検出数が完全一致）は E=4 で 165/165、E=8 で 164/165 なので 4。
-    - `topk`（K=32、100 万件。許容誤差は暫定で「E=1 の候補を 1 つも取りこぼさず、余分な候補が E=1 の候補数の 10% 未満（**10% は根拠のない置き値**。後段の処理が受け入れられる余分の量で決まる）」）: 取りこぼしは全 E で 0（凍結した K 番目は生きた K 番目を超えないので構造的に起こらない。テストで検査）。余分な候補は、i.i.d. の得点で E=64 → 8.2%、E=128 → 19.3%、E=1024 → 242%。上昇傾向のある得点では E=256 → 6.5%、E=1024 → 30.8%。厳しい方（i.i.d.）で E=64。
-    - `topk` の余分の大部分は **最初のエポック** から来る。最初のエポックは `view(init())`、すなわち K 番目がまだ無い状態を読むので、その E 要素がすべて通る。E=1024 では、E=1 なら最初の 1024 要素で通る候補はおよそ 32 + 32·ln(1024/32) ≈ 143 個（期待値の計算）なので、余分 889 個のうち約 880 個がここから来る。DESIGN-3 で意味論を全域にするために置いた「最初のエポックは init を読む」の代償が、ワークロードによってはこう現れる。
-    - **最初のエポック由来の分離**（2026-12-09、`bench/epochs.rs` の後半）: 差を「最初のエポック（要素 0..E、`view(init())` を読む）」と「それ以降」に分けた。
-      - `zscreen`: それ以降の差は E によらずほぼ一定で、100 万件中 1〜11 件（E=1024 で 9、E=16384 で 11、0.001% 前後）。E=1024 の 24 件のうち 15 件、E=16384 の 196 件のうち 185 件が最初のエポック由来。**凍結そのものの代償は極めて小さく、E を上げても増えない。**
-      - `topk`、i.i.d.: それ以降の余分は E=32 以降ほぼ一定で 16〜22 件（E=1 の候補数の約 5%）。E=1024 の 889 件のうち 873 件が最初のエポック由来。
-      - `topk`、上昇傾向: それ以降の余分は E とともに増える（E=1024 で 146 件 = 4.4%、E=4096 で 561 件 = 17%、E=16384 で 2,521 件 = 77%）。K 番目が動き続けるデータでは、凍結の代償が本物として現れる。
-      - `tsdetect`: E≤1024 で最初のエポック由来の差は 0（最初の異常は要素 2000 から）。**165 → 27 の劣化は全部が凍結そのものの代償**であり、初期化の汚れではない。
-      - 結論: zscreen と topk（i.i.d.）の測定値は初期化の汚れが支配していた。tsdetect の結論（Q の現在値を読む判定に凍結は効かない）は汚れの影響を受けず、そのまま立つ。
-      - 最初のエポックを除いて許容誤差を当てると、最大の E は zscreen が 16384 以上（測った範囲すべて）、topk は i.i.d. で 16384 以上、上昇傾向で 1024、tsdetect は 4 のまま。**暫定値は変えない**（実際の実行では最初のエポックの効果が残るため）。最初のエポックの効果をどう扱うかは DESIGN-7。
-  - 2026-12-09 `zscreen`（DESIGN-4 以前の実装）、合成データ 100 万件（正規分布、2% が 20 倍の外れ値）、通過件数: E=1 → 11,003、E=64 → 11,003、E=1024 → 10,993、E=4096 → 10,954。
-  - 注意: **件数の一致は中身の一致を意味しない**。F-2 では要素ごとに判定を逐次版（E=1）と比べる。
-  - 注意: この傾向は **ワークロード依存** である。zscreen は分布が安定していれば凍結値の鮮度が効きにくい。状態機械を持つワークロードでは E=1 以外許されない可能性がある。4 本揃うまで一般化しない。
-  - 2026-12-09 DESIGN-7 の立ち上がりの境界を入れた後の測り直し（`bench/epochs.rs`）: 許容誤差を満たす最大の E は `zscreen` 16384（固定境界では 4096）、`tsdetect` 4（変わらず。E=4096 以上で数値は僅かに変わったが、許容誤差の判定には影響しない）、`topk` i.i.d. 64・上昇傾向 1024（変わらず。i.i.d. は E=128 で 10.4%）。
-  - 2026-12-09 `aggregate`: 判定はすべて Drop で View は空なので、E は判定にも M にも影響しない（テストで E=1, 37, 4096 を検査）。E が変えるのはレーンの合成の頻度だけで、意味論上は自由に選べる。最初のエポックの効果（DESIGN-7）も無い。
+- **What to decide**: The interval E (number of elements) at which the frozen value (View) is retaken. A per-workload value.
+- **Why not decide first**: E appears in the semantics ([bss.md](bss.md) 2.3). The smaller E is, the fresher the state that `record` and `decide` read, but at each epoch boundary the lanes' partial Ms are composed, the View computed and redistributed, so parallelism drops. The larger, the opposite. Where they balance depends on the statistical properties of the workload.
+- **Method**: Vary E over the 4 workloads of OPEN-1 and measure how far `record`'s recorded values drift from the sequential version (E = 1), and the throughput.
+- **Criterion** (revised 2026-12-09): A verdict criterion cannot be written universally. **Each workload declares as a tolerance what must be preserved relative to E=1 (the sequential version), and the largest E that satisfies it is taken.** The tolerance follows from the workload's use.
+  - `zscreen`: elements whose verdict differs from E=1 are fewer than 0.01% of the total. The differing ones are elements very near the threshold, and whichever way they go there is no real harm for a front-end filter.
+  - `tsdetect`: the number of detected anomalies matches E=1 exactly. A missed detection damages the use itself.
+  - `topk`: not a single E=1 candidate is missed, and extra candidates are fewer than 10% of the E=1 candidate count. **10% is a placeholder value with no grounds**; it is determined by how much extra the downstream processing can accept. It cannot be decided by the BPU alone and remains undecided after F-2.
+  - Where the tolerance comes from: the tolerance of a front-end filter is decided **by the downstream**, not the front-end ([bpu.md](bpu.md) chapter 10). The tolerances for zscreen and tsdetect too should really come from the downstream's requirements; the values written here are provisional, assuming a downstream.
+  - The criterion before the revision (the largest E at which the verdicts match on all elements) defined matching as strict identity and so forced `zscreen` to E=1 as well; it was broken.
+- **Provisional values** (from the measurements below, under the new criterion, with DESIGN-7's warm-up boundaries): `zscreen` 16384 (the top of the measured range; beyond that not measured), `tsdetect` 4, `topk` 64, `aggregate` any (4096 was set). All are values measured at powers of 2 only, results on one set of synthetic data. The throughput side (the gain from raising E) has not been measured yet.
+- **Measurement log**:
+  - 2026-12-09 **item-by-item comparison** with `bench/epochs.rs` (`cargo run --release --example epochs`) (E=1 is the reference).
+    - `zscreen` (1,000,000 items, 2% outliers at 20 times, 11,322 items pass at E=1): the number of elements whose verdict differs from E=1 is E=2 → 1, E=8 → 2, E=64 → 3, E=256 → 7, E=1024 → 24 (0.002%), E=4096 → 51, E=16384 → 196.
+    - `tsdetect` (1,000,000 items, 195 steps injected with length 1/5/20/100/400 and size 3.5σ/7σ, 165 detected at E=1; the 30 missed are all length 1): the number of differing elements is E=2 → 215, E=8 → 1,501, E=64 → 10,971 (1.1%), E=1024 → 48,993 (4.9%). The detection count (of those detected at E=1) is 165/165 for E≤4, 164 at E=8, 160 at E=32, 140 at E=64, 79 at E=256, 27 at E=1024. The added detection delay is about E/2 on average, at most E−1 (because the frozen alarm state cannot be read until the next boundary). When E is large, elements after an anomaly has ended are passed in bulk, and elements during the anomaly are dropped.
+    - Applying the old criterion (kept for the record): applying "the largest E within which the verdicts match the sequential version on all elements" literally gave E=1 for both `tsdetect` and `zscreen` (zscreen differs on 1 element at E=2). In response, the criterion was revised to a declaration of tolerance.
+    - Applying the new criterion: `zscreen` (under 0.01%) is 0.005% at E=4096 and 0.020% at E=16384, so 4096. `tsdetect` (detection count matches exactly) is 165/165 at E=4 and 164/165 at E=8, so 4.
+    - `topk` (K=32, 1,000,000 items. The tolerance is provisionally "not a single E=1 candidate missed, and extra candidates fewer than 10% of the E=1 candidate count (**10% is a placeholder value with no grounds**; it is determined by how much extra the downstream processing can accept)"): misses are 0 at every E (structurally impossible, since the frozen K-th never exceeds the live K-th; checked in tests). Extra candidates, with i.i.d. scores: E=64 → 8.2%, E=128 → 19.3%, E=1024 → 242%. With an upward-trending score: E=256 → 6.5%, E=1024 → 30.8%. On the stricter one (i.i.d.), E=64.
+    - Most of `topk`'s extras come from **the first epoch**. The first epoch reads `view(init())`, i.e. the state in which there is no K-th yet, so all of its E elements pass. At E=1024, with E=1 about 32 + 32·ln(1024/32) ≈ 143 candidates pass in the first 1024 elements (an expected-value calculation), so about 880 of the 889 extras come from here. The cost of "the first epoch reads init", set in DESIGN-3 to make the semantics total, shows up like this in some workloads.
+    - **Separating what comes from the first epoch** (2026-12-09, the second half of `bench/epochs.rs`): the differences were split into "the first epoch (elements 0..E, reading `view(init())`)" and "after it".
+      - `zscreen`: the differences after it are nearly constant regardless of E, 1 to 11 items out of 1,000,000 (9 at E=1024, 11 at E=16384, around 0.001%). 15 of the 24 items at E=1024 and 185 of the 196 at E=16384 come from the first epoch. **The cost of the freeze itself is extremely small and does not grow as E rises.**
+      - `topk`, i.i.d.: the extras after it are nearly constant from E=32 on, 16 to 22 items (about 5% of the E=1 candidate count). 873 of the 889 at E=1024 come from the first epoch.
+      - `topk`, upward trend: the extras after it grow with E (146 items = 4.4% at E=1024, 561 items = 17% at E=4096, 2,521 items = 77% at E=16384). On data where the K-th keeps moving, the cost of the freeze appears as a real one.
+      - `tsdetect`: for E≤1024 the differences from the first epoch are 0 (the first anomaly is at element 2000). **The degradation from 165 → 27 is entirely the cost of the freeze itself**, not contamination from initialization.
+      - Conclusion: the measurements for zscreen and topk (i.i.d.) were dominated by contamination from initialization. The conclusion for tsdetect (freezing does not work for a verdict that reads Q's current value) is unaffected by the contamination and stands as is.
+      - Applying the tolerances with the first epoch excluded, the largest E is 16384 or more for zscreen (the whole measured range), for topk 16384 or more on i.i.d. and 1024 with an upward trend, and still 4 for tsdetect. **The provisional values are not changed** (because in an actual run the first epoch's effect remains). How to handle the first epoch's effect is DESIGN-7.
+  - 2026-12-09 `zscreen` (the implementation before DESIGN-4), 1,000,000 items of synthetic data (normal distribution, 2% outliers at 20 times), pass counts: E=1 → 11,003, E=64 → 11,003, E=1024 → 10,993, E=4096 → 10,954.
+  - Note: **matching counts do not mean matching contents**. In F-2 the verdicts are compared item by item with the sequential version (E=1).
+  - Note: this trend is **workload-dependent**. For zscreen, if the distribution is stable, the freshness of the frozen value hardly matters. For workloads with a state machine, nothing but E=1 may be allowed. Not generalized until all 4 are in.
+  - 2026-12-09 re-measurement after introducing DESIGN-7's warm-up boundaries (`bench/epochs.rs`): the largest E satisfying the tolerance is `zscreen` 16384 (4096 with fixed boundaries), `tsdetect` 4 (unchanged; at E=4096 and above the numbers changed slightly, but this does not affect the tolerance verdict), `topk` 64 for i.i.d. and 1024 for the upward trend (unchanged; i.i.d. is 10.4% at E=128).
+  - 2026-12-09 `aggregate`: every verdict is Drop and the View is empty, so E affects neither the verdicts nor M (E=1, 37, 4096 checked in tests). E changes only how often the lanes are composed, and semantically it can be chosen freely. There is no first-epoch effect (DESIGN-7) either.
 
 ---
 
-## 実装中に見つかった設計論点（v0.1 以降に追加）
+## Design issues found during implementation (added from v0.1 on)
 
-仕様書 v0.1 の 6 章にはない項目。実装に入る前に決める必要があるため、ここに記録する。
+Items not in chapter 6 of spec v0.1. They need to be decided before implementation starts, so they are recorded here.
 
-### DESIGN-1 : `advance` の署名と「M を読んで Q に書く」禁止の整合 — 決定（2026-12-09）
+### DESIGN-1 : Reconciling the signature of `advance` with the ban on "reading M and writing Q" — Decided (2026-12-09)
 
-- **論点**: v0.1 の 2.3 は `advance : Q -> Item -> &M -> Q` と定義していた。これは M を読んで Q を作る署名であり、2.2 と INV-5 が禁じる経路そのものだった。署名を書く際に 2.2 の向きを取り違えた仕様の誤り。
-- **決定**: 案 (a)。`advance : Q -> Item -> Q`（M に触れない）とし、Q を読んで M に書く越境は `record : &Q -> Item -> M` として独立させる。`decide : &M -> &Q -> Item -> Verdict` は読み取りのみで状態を作らないため M と Q の両方を読んでよい。
-- **追加の規定**: 要素ごとの順序は `record` が `advance` より先。逆だと「学習前のスコアを記録する」用途が成立しない（更新後の Q はその要素自身の寄与を含む）。順序は型で捕まらないため、`record` と `advance` を別々に呼べる API を出さず、1 要素関数 `step` の内部で固定する。
-- **反映先**: [bss.md](bss.md) 2.3、[bpu.md](bpu.md) INV-5。
-- 退けた案 (b)（`&M` をバルク境界のスナップショットに限る）: 結果がバルクサイズに依存し、OPEN-3 の前提と衝突する。
+- **Issue**: 2.3 of v0.1 defined `advance : Q -> Item -> &M -> Q`. That is a signature that reads M to produce Q, exactly the path that 2.2 and INV-5 forbid. A spec error: the direction of 2.2 was mixed up when writing the signature.
+- **Decision**: proposal (a). `advance : Q -> Item -> Q` (does not touch M), and the crossing that reads Q and writes M is made independent as `record : &Q -> Item -> M`. `decide : &M -> &Q -> Item -> Verdict` only reads and produces no state, so it may read both M and Q.
+- **Additional rule**: per element, `record` comes before `advance`. In the reverse order, the use "record the score before learning" does not work (the updated Q includes that element's own contribution). The order is not caught by types, so no API is exposed that lets `record` and `advance` be called separately; the order is fixed inside the one-element function `step`.
+- **Reflected in**: [bss.md](bss.md) 2.3, [bpu.md](bpu.md) INV-5.
+- Rejected proposal (b) (limit `&M` to a snapshot at the bulk boundary): the result depends on the bulk size, which conflicts with the premise of OPEN-3.
 
-### DESIGN-2 : BSS を ρ にどう写すか — 決定（2026-12-09）
+### DESIGN-2 : How to map BSS onto ρ — Decided (2026-12-09)
 
-- **決定**: 案 (C)。M = データパス = ρ、Q = 制御 = Rust（ソフト）と Bluespec（RTL）。
-- **理由**:
-  1. 既存の役割分担と一致する。開発シェル（`shell.nix`）は Bluespec を「ρ のデータパスが扱わない制御側（分岐、状態機械）」のために置いている。
-  2. (B)（Q を `◈` の範囲に限る）は Q を制限するのではなく消す。`◈` が走査できる `+ × max min` はすべて結合的で、結合的な走査は並列前置計算に落ちるため逐次コアを要しない。M/Q の区別と 3.5 のハードウェア構造の前提が崩れ、2.2 が Q の典型とする状態機械と減衰係数も書けなくなる。
-  3. (A)（ρ 本体に逐次構文を足す）は F-1 を止める。言語設計の仕事であり、ρ には BPU 以外の用途と独自のリリース間隔がある。
-- **既知のリスク**: Q を Rust と Bluespec で二度書く。ただし Rust 側が Bluespec 側のゴールデンモデルとなり、5.3 の差動テストがそのまま一致検査として働く。Q は小さいので二度書くコストも小さい。
-- **(A) への移行経路**: `advance` の契約を言語に依存しない形で [bss.md](bss.md) 2.3 に定義した（Q の型、不変条件、要素ごとの順序のみ）。移行の判断は OPEN-6。
-- **ρ が既に満たすもの（調査時の記録）**: 空間の形はすべてコンパイル時定数で、ヒープ参照を持つ型が存在しない。状態を ρ の空間として宣言する限り INV-1 は言語の性質として成り立つ。写像の骨子: 1 回のカーネル呼び出し = 1 バルク（形 `B × F`）。`contribute` / レーン内 `merge` はバルク軸の fold、バルク間 `merge` はドライバが M を次の呼び出しへ繋ぐ、`decide` は行ごとの比較マスク。
+- **Decision**: proposal (C). M = datapath = ρ, Q = control = Rust (software) and Bluespec (RTL).
+- **Reasons**:
+  1. It matches the existing division of roles. The development shell (`shell.nix`) provides Bluespec for "the control side that ρ's datapath does not handle (branches, state machines)".
+  2. (B) (limit Q to what `◈` covers) does not restrict Q; it eliminates it. The `+ × max min` that `◈` can scan are all associative, and an associative scan reduces to a parallel prefix computation, so it needs no sequential core. The M/Q distinction and the premise of the hardware structure in 3.5 collapse, and the state machines and decay factors that 2.2 gives as typical of Q can no longer be written.
+  3. (A) (add sequential constructs to ρ itself) stops F-1. It is language-design work, and ρ has uses other than BPU and its own release cadence.
+- **Known risk**: Q is written twice, in Rust and in Bluespec. However, the Rust side becomes the golden model for the Bluespec side, and the differential tests of 5.3 work directly as a match check. Q is small, so the cost of writing it twice is small too.
+- **Migration path to (A)**: the contract of `advance` is defined in a language-independent form in [bss.md](bss.md) 2.3 (only Q's type, invariants, and per-element order). The decision to migrate is OPEN-6.
+- **What ρ already satisfies (recorded at the time of investigation)**: every space's shape is a compile-time constant, and no type holds heap references. As long as state is declared as ρ spaces, INV-1 holds as a property of the language. Outline of the mapping: one kernel call = one bulk (shape `B × F`). `contribute` / in-lane `merge` are folds along the bulk axis, inter-bulk `merge` is the driver chaining M into the next call, and `decide` is a per-row comparison mask.
 
-### DESIGN-3 : `decide` が読む M はどの時点の値か — 決定（2026-12-09）
+### DESIGN-3 : At what point in time is the M that `decide` reads — Decided (2026-12-09)
 
-- **論点**: `decide` が要素ごとに生きた M を読むと、レーン分割した実行では手元にあるのがそのレーンの部分 M だけになり、Verdict がレーン数に依存する（3.5 の「レーン数は正しさに影響しない」が破れる）。同じ問題が `record` にもある。`record : &Q -> Item -> M` は更新直前の Q、つまり正確な prefix を要求するのでレーン側で計算できず、`record`（内積を含むスコア計算）が逐次コアに載って律速になる。
-- **決定**: 案 (a) を修正して採る。凍結の境界は **要素数で測るモデルパラメータ E（エポック）** とし、凍結の対象は M だけでなく (M, Q) 全体とする。規則は一本: **要素ごとの関数が状態を読むときは、すべてエポックのスナップショットを読む。生きた Q を見るのは `advance` だけ。**
+- **Issue**: if `decide` reads the live M per element, then in a lane-split execution only that lane's partial M is at hand, and the Verdict depends on the number of lanes (breaking 3.5's "the number of lanes does not affect correctness"). The same problem exists for `record`. `record : &Q -> Item -> M` requires the Q right before the update, i.e. the exact prefix, so it cannot be computed on the lane side, and `record` (a score computation that includes an inner product) lands on the sequential core and becomes the bottleneck.
+- **Decision**: proposal (a) is adopted with modifications. The freeze boundary is **a model parameter E (epoch) measured in number of elements**, and what is frozen is not just M but the whole (M, Q). There is a single rule: **whenever a per-element function reads state, it reads the epoch's snapshot. Only `advance` sees the live Q.**
 
   ```
   contribute : &Snapshot -> Item -> M
   record     : &Snapshot -> Item -> M
   decide     : &Snapshot -> Item -> Verdict
-  advance    : Q -> Item -> Q          -- 逐次コアのみ。ここだけが生きた Q
+  advance    : Q -> Item -> Q          -- sequential core only; the only place with the live Q
   ```
 
-  最初のエポックのスナップショットは `init()` が返す状態とし、意味論を全域にする。
-- **理由**:
-  - (a) をバルク境界のまま採ると、バルクサイズが判定を変える。レーン非依存を得てバルクサイズ非依存（OPEN-3 の前提）を失うだけになる。境界を要素数で定義すれば、バルクサイズとレーン数のどちらも意味論に現れない。
-  - (b)（`decide` は M を読まない）は、「それまでに見た分布に対して外れているか」という判定を一切できなくする。zscreen の平均・分散は合成可能な統計量で M に属し、`decide` はまさにその M と要素を比べる。適用範囲が要素単体で完結する述語に縮む。
-  - (c)（逐次実行の値をハードウェアに再現させる）は、レーン分割の目的そのものを無効にする。
-  - 凍結の対象を (M, Q) 全体にすることで、`contribute`・`record`・`decide` は `(Snapshot, Item)` の純関数になり完全に並列化でき、逐次コアは `advance` だけを担う。
-- **代償**: `record` の progressive validation が最大 E 要素遅れた Q で評価される。常駐状態にスナップショット分が加わり R = 2(|M| + |Q|)（DESIGN-4 で |M| + |Q| + |View| に縮めた）。E の値は OPEN-7。
-- **DESIGN-1 との関係**: DESIGN-1 で定めた「`record` を `advance` より先に呼ぶ」順序は、`record` が生きた Q を読まなくなったことで署名の問題に置き換わった。`record` が更新後の Q を読む誤りは、型として起こりえない。
-- **反映先**: [bss.md](bss.md) 2.3、[bpu.md](bpu.md) 3.1・3.5・INV-5・5.1・9.2。
+  The snapshot for the first epoch is the state returned by `init()`, which makes the semantics total.
+- **Reasons**:
+  - Adopting (a) with bulk boundaries as they are lets the bulk size change the verdict. It would only trade gaining lane independence for losing bulk-size independence (the premise of OPEN-3). If the boundary is defined in number of elements, neither the bulk size nor the number of lanes appears in the semantics.
+  - (b) (`decide` does not read M) makes the verdict "is this an outlier relative to the distribution seen so far" impossible altogether. zscreen's mean and variance are composable statistics that belong to M, and `decide` compares exactly that M with the element. The scope would shrink to predicates complete on the element alone.
+  - (c) (make the hardware reproduce the values of sequential execution) nullifies the very purpose of lane splitting.
+  - By freezing the whole (M, Q), `contribute`, `record`, and `decide` become pure functions of `(Snapshot, Item)` and are fully parallelizable, and the sequential core takes on only `advance`.
+- **Cost**: `record`'s progressive validation is evaluated with a Q up to E elements stale. The resident state gains a snapshot's worth, R = 2(|M| + |Q|) (reduced to |M| + |Q| + |View| in DESIGN-4). The value of E is OPEN-7.
+- **Relation to DESIGN-1**: the order set in DESIGN-1, "call `record` before `advance`", has been replaced by a signature matter now that `record` no longer reads the live Q. The error of `record` reading the updated Q cannot occur, by type.
+- **Reflected in**: [bss.md](bss.md) 2.3, [bpu.md](bpu.md) 3.1, 3.5, INV-5, 5.1, 9.2.
 
-### DESIGN-4 : 凍結値を (M, Q) から View に絞る — 決定（2026-12-09）
+### DESIGN-4 : Narrowing the frozen value from (M, Q) to View — Decided (2026-12-09)
 
-- **論点**: DESIGN-3 の形では R = 2(|M| + |Q|) になる。生きた M はエポック中の寄与の受け皿で、次の凍結値と最終結果を作るために削れない（エポック内の部分 M だけにしても大きさは |M|）。生きた Q と凍結した Q も、エポック中に値が食い違うので両方要る。したがって (M, Q) を丸ごと凍結する限り 2(|M| + |Q|) が下限である。削れるのは「凍結値に (M, Q) の全部が要るか」であり、要素ごとの関数が読むのは状態の一部だけである。
-- **決定**: エポック境界で `view : &M -> &Q -> View` を 1 回計算し、`contribute`・`record`・`decide` は `&View` を読む。R = |M| + |Q| + |View|。
-- **理由**:
-  1. **署名の意味が変わらないまま状態が減る**。「要素ごとの関数は凍結された値しか読まない」という DESIGN-3 の規則は一字も変わらない。DESIGN-3 を覆すのではなく、その実装を絞る。
-  2. **エポックごとに 1 回の除算という置き場所ができる**。3.2 の原則（逆数を事前に計算する）を、ワークロードの書き手が自然に守れる。`&Snapshot` のままでは逆数を持つ場所が M の中しかなく、合成のたびに運ばれる。
-  3. **ハードウェアでレーンに配る値が小さくなる**（本命）。レーンが読む値は配線か複製レジスタで届くため、その大きさは面積とタイミングに直接効く。`decide` が n・S・SS しか読まないなら、ヒストグラムをレーンに配る必要はない。
-- **`view` の契約**: (M, Q) の純関数であること。副作用や外部入力が入ると凍結値の決定性が崩れ、レーン非依存が壊れる。型（Item・トークン・`&mut` を受け取らず、結果は値型）と、参照実装での二度計算の一致検査（デバッグビルド）、テストで固定する。[bss.md](bss.md) 2.3。
-- **影響**: OPEN-1 の測定対象が R から内訳 |M| + |Q| + |View| に変わる。`zscreen` は 688 B → 408 B。
-- **反映先**: [bss.md](bss.md) 2.3、[bpu.md](bpu.md) 3.1・3.2・3.5・INV-1・INV-5・5.1。
+- **Issue**: in DESIGN-3's form, R = 2(|M| + |Q|). The live M is the receptacle for contributions during the epoch and cannot be cut, since it produces the next frozen value and the final result (even reduced to the in-epoch partial M, its size is |M|). The live Q and the frozen Q are also both needed, since their values diverge during the epoch. So as long as (M, Q) is frozen whole, 2(|M| + |Q|) is the lower bound. What can be cut is "whether the frozen value needs all of (M, Q)", and the per-element functions read only part of the state.
+- **Decision**: compute `view : &M -> &Q -> View` once at each epoch boundary, and `contribute`, `record`, and `decide` read `&View`. R = |M| + |Q| + |View|.
+- **Reasons**:
+  1. **State shrinks while the meaning of the signatures stays the same.** DESIGN-3's rule, "per-element functions read only frozen values", does not change by a single character. This does not overturn DESIGN-3; it narrows its implementation.
+  2. **It gives a place for one division per epoch.** The workload writer can naturally keep the principle of 3.2 (precompute reciprocals). With `&Snapshot`, the only place to hold a reciprocal is inside M, and it would be carried through every composition.
+  3. **The values distributed to lanes in hardware become smaller** (the main point). The values lanes read arrive by wiring or replicated registers, so their size directly affects area and timing. If `decide` reads only n, S, SS, there is no need to distribute the histogram to the lanes.
+- **The contract of `view`**: it is a pure function of (M, Q). If side effects or external inputs enter, the frozen value's determinism breaks and lane independence breaks. This is pinned down by the type (it takes no Item, token, or `&mut`, and its result is a value type), by a check that two computations match in the reference implementation (debug builds), and by tests. [bss.md](bss.md) 2.3.
+- **Impact**: the quantity measured in OPEN-1 changes from R to its breakdown |M| + |Q| + |View|. `zscreen` goes 688 B → 408 B.
+- **Reflected in**: [bss.md](bss.md) 2.3, [bpu.md](bpu.md) 3.1, 3.2, 3.5, INV-1, INV-5, 5.1.
 
-### DESIGN-5 : ρ に整数型がない中で M を正確に保つ — 決定（2026-12-09）
+### DESIGN-5 : Keeping M exact when ρ has no integer type — Decided (2026-12-09)
 
-- **論点**: ρ の CPU カーネルの数値は f64 と f32 のみで、整数型を方針として持たない（固定小数点は回路用）。`zscreen` の M は和と二乗和を i128 の整数で持つことでレーン合成をビット単位で一致させている。f64 が整数を正確に持てるのは 2⁵³ までで、二乗和は 1 要素（最大 2⁶²）で溢れる。
-- **決定**: 案 (1)。ρ の中で固定小数点像 FX を 16 ビットに分割し（FX = LIMBH·2¹⁶ + LIMBL、0 ≤ LIMBL < 2¹⁶）、上下の積ごとに区間内で和を取る。各項は (2¹⁶ − 1)² 以下なので、区間 2,097,216 行（`RHO_MAX_ROWS`）までは f64 で正確。区間間の合成は Rust が i128 に広げて行う。
-- **理由**:
-  - **DSP スライスの入力幅に収まる。**（2026-12-10 訂正: 当初は「一致する」と書いていた。16 ビットの分割は乗算器の入力幅と等しいのではなく、それに収まる。入力幅はデバイスによって異なり、ECP5 は 18×18、Xilinx 7 系は 25×18、UltraScale は 27×18。[bpu.md](bpu.md) 7 章）ρ の制約に合わせて歪めているのではなく、どのみちハードウェアで取る形を先に取る。F-3 で Bluespec を書くとき、この分割がそのまま乗算器の割り当てになる。ソフトとハードで形が揃うのは差動テストにも有利。
-  - 退けた案 (2)（入力の値域を狭める）: OPEN-5 の先取りであり、正しさの要求が精度の決定を駆動する順序の逆転が起きる。OPEN-5 は「判定が逐次版と一致する範囲でどこまで固定小数点に落とせるか」を測って決める項目で、ρ の都合で先に値域を決めると測る前に答えが決まる。
-  - 退けた案 (3)（M を f64 で持つ）: レーン非依存のビット単位の保証を失う。
-  - 退けた案 (4)（ρ に整数型を足す）: ρ が方針として外しているもので、DESIGN-2 で (A) を退けたのと同じ理由で F-1 が止まる。
-- **付随する変更**: `decide` の i128 の積比較は ρ で書けないため、`view` がエポックごとに整数の境界 lo, hi に変換し、要素あたりは `fx < lo ∨ fx > hi` の比較 2 回にした（判定は不変、OPEN-2 の実測ログ）。View は 64 → 32 B、R は 408 → 376 B。
-- **単位元**: カーネルの形はコンパイル時に固定なので、区間の半端な行はマスク 0 で埋め、モノイドの単位元として寄与させる。M がモノイドであることを実際に使う最初の場面であり、INV-4 の検査に「埋めた行の中身を変えても結果が変わらない」を加えた（[bpu.md](bpu.md) 5.1）。マスクを一つの和から外す変異は、ゼロ埋めの差動テストでは捕まらず、この検査で捕まることを確認した。
-- **ρ 側で見つかった不具合**: rhoc 1.3.1 は、引き伸ばした比較（形 [B,1] と [1,32]）の結果を軸 1 でずらす式（`GE - ▽1 GE`）を誤ってコンパイルする。参照インタプリタは正しい。最小再現: `D:◯ □ 4 1`、`BD:◯ □ 1 6`、`(ind (D >= BD)) → GE`、`(◇+0 (GE - ▽1 GE)) → =` に D = 0 1 2 3、BD = 0 0.5 1 1.5 2 2.5 を与えると、インタプリタは `1 0 1 0 1 1`、カーネルは `4 3 3 2 2 1`。BPU ではずらしを使わず、次の境界を入力 NEXT として渡す形で回避した。ずらしの形に戻す変異は差動テストで捕まる。ρ 側の修正は ρ のリポジトリで扱う。
-- **ρ の修正後に回避策を見直す — 決定（2026-12-10）: NEXT を入力で渡す形を保つ。** 修正は rhoc 1.5.0 に入った（読み出しの範囲を、空間自身の長さではなくカーネルの要素数で測っていた）。1.7.0 で上の最小再現はインタプリタと同じ `1 0 1 0 1 1` を返す。
-  - **ずらしの形は正しいが、再入可能でなくなる。** ずらして読む GE（形 [4096, 32]、1 MiB）は融合できず実体化される。スタックに収まらないので、rhoc はそれを呼び出しをまたいで保持する静的スクラッチに置き、metadata で `"reentrant":false` と申告する。並列にテストを回すと `rho_segment_is_rust_segment` と `padding_content_does_not_leak` が落ち、直列では通った（各 3 回）。ρ の不具合ではなく、rhoc の仕様どおりの動作。
-  - **ずらしの形は遅い。** 800 万件、`--lanes rho`、5 回の中央値で、今の形 1.54 s、ずらしの形 2.66 s（+73%）。ピーク RSS は約 1 MiB 増える。出力はバイト単位で一致。
-  - **今の形は比較が 2 回でも、すべてが 1 回の掃引に融合する。** 比較 1 回分の節約より、中間を実体化しないことのほうが効く。
-  - **BPU 側の穴**: `ZScreenRho` は metadata の `reentrant` を読んでいなかった。今の形は保持するスクラッチがないので安全だったが、それは結果としてそうなっていただけだった。`ZScreenRho::new` は `reentrant` が true でないカーネルを拒むようにした。ずらしの形に戻す変異は、ここで拒まれることを確認した。
-  - F-3 の比較器の数（ビン数 × 比較器 2 個か、1 個と減算か）は、Bluespec に起こすときに改めて見る。CPU のカーネルについては上の結果で決まる。
-  - `build.rs` は rhoc 1.5.0 より古いものを拒む。
-- **反映先**: `rho/zscreen.rho`、`src/workloads/zscreen_rho.rs`（`reentrant` の検査）、`build.rs`（バージョン検査）、[bpu.md](bpu.md) 5.1・5.3・7・INV-4、OPEN-1・OPEN-2・OPEN-3・OPEN-4。
+- **Issue**: the numbers of ρ's CPU kernels are f64 and f32 only, and it has no integer types as a matter of policy (fixed point is for circuits). `zscreen`'s M holds the sum and sum of squares as i128 integers, which makes the lane composition match bit for bit. f64 holds integers exactly only up to 2⁵³, and the sum of squares overflows with one element (at most 2⁶²).
+- **Decision**: proposal (1). Inside ρ, split the fixed-point image FX into 16 bits (FX = LIMBH·2¹⁶ + LIMBL, 0 ≤ LIMBL < 2¹⁶), and sum within the segment per product of upper and lower parts. Each term is at most (2¹⁶ − 1)², so it is exact in f64 for segments up to 2,097,216 rows (`RHO_MAX_ROWS`). Composition across segments is done by Rust, widening to i128.
+- **Reasons**:
+  - **It fits the input width of DSP slices.** (Corrected 2026-12-10: originally this said "matches". The 16-bit split is not equal to the multiplier's input width; it fits within it. The input width differs by device: ECP5 is 18×18, Xilinx 7 series 25×18, UltraScale 27×18. [bpu.md](bpu.md) chapter 7.) This is not distorting things to fit ρ's constraints; it takes up front the form the hardware would take anyway. When Bluespec is written in F-3, this split becomes the multiplier allocation as is. Having the same form in software and hardware also helps the differential tests.
+  - Rejected proposal (2) (narrow the input's value range): this would preempt OPEN-5, reversing the order in which correctness requirements drive the choice of precision. OPEN-5 is the item that decides by measuring "how far it can be reduced to fixed point while the verdicts match the sequential version", and deciding the value range first for ρ's convenience would settle the answer before measuring.
+  - Rejected proposal (3) (hold M in f64): loses the bit-for-bit guarantee of lane independence.
+  - Rejected proposal (4) (add an integer type to ρ): ρ excludes it as a matter of policy, and F-1 would stop, for the same reason (A) was rejected in DESIGN-2.
+- **Accompanying change**: `decide`'s i128 product comparison cannot be written in ρ, so `view` converts it per epoch into integer bounds lo, hi, and per element it became 2 comparisons `fx < lo ∨ fx > hi` (verdicts unchanged; Measurement log of OPEN-2). View 64 → 32 B, R 408 → 376 B.
+- **Identity element**: the kernel's shape is fixed at compile time, so the leftover rows of a segment are filled with mask 0 and contribute as the monoid's identity element. This is the first place where M being a monoid is actually used, and "changing the contents of the filled rows does not change the result" was added to the INV-4 checks ([bpu.md](bpu.md) 5.1). It was confirmed that a mutation removing the mask from one sum is missed by the zero-fill differential test and caught by this check.
+- **A bug found on the ρ side**: rhoc 1.3.1 miscompiles an expression (`GE - ▽1 GE`) that shifts along axis 1 the result of a broadcast comparison (shapes [B,1] and [1,32]). The reference interpreter is correct. Minimal reproduction: given `D:◯ □ 4 1`, `BD:◯ □ 1 6`, `(ind (D >= BD)) → GE`, `(◇+0 (GE - ▽1 GE)) → =` with D = 0 1 2 3, BD = 0 0.5 1 1.5 2 2.5, the interpreter gives `1 0 1 0 1 1` and the kernel gives `4 3 3 2 2 1`. BPU worked around it by not using the shift and passing the next boundary as an input NEXT. A mutation reverting to the shift form is caught by the differential test. The fix on the ρ side is handled in ρ's repository.
+- **Revisiting the workaround after ρ's fix — Decided (2026-12-10): keep the form that passes NEXT as an input.** The fix went into rhoc 1.5.0 (it had been measuring the read range by the kernel's element count rather than the space's own length). In 1.7.0 the minimal reproduction above returns `1 0 1 0 1 1`, the same as the interpreter.
+  - **The shift form is correct, but it is no longer reentrant.** The GE read with a shift (shape [4096, 32], 1 MiB) cannot be fused and is materialized. It does not fit on the stack, so rhoc places it in static scratch kept across calls and declares `"reentrant":false` in the metadata. Running the tests in parallel, `rho_segment_is_rust_segment` and `padding_content_does_not_leak` failed; run serially they passed (3 times each). Not a ρ bug; rhoc behaving as specified.
+  - **The shift form is slow.** 8 million items, `--lanes rho`, median of 5 runs: the current form 1.54 s, the shift form 2.66 s (+73%). Peak RSS grows by about 1 MiB. Outputs match byte for byte.
+  - **The current form, even with 2 comparisons, fuses everything into a single sweep.** Not materializing the intermediate matters more than saving one comparison.
+  - **A hole on the BPU side**: `ZScreenRho` did not read `reentrant` in the metadata. The current form was safe because it has no retained scratch, but that was only how things happened to turn out. `ZScreenRho::new` now rejects kernels whose `reentrant` is not true. It was confirmed that a mutation reverting to the shift form is rejected here.
+  - The number of comparators in F-3 (bins × 2 comparators, or 1 plus a subtraction) is to be looked at again when moving to Bluespec. For the CPU kernel, it is settled by the results above.
+  - `build.rs` rejects rhoc older than 1.5.0.
+- **Reflected in**: `rho/zscreen.rho`, `src/workloads/zscreen_rho.rs` (the `reentrant` check), `build.rs` (version check), [bpu.md](bpu.md) 5.1, 5.3, 7, INV-4, OPEN-1, OPEN-2, OPEN-3, OPEN-4.
 
-### DESIGN-6 : 判定が Q の現在値を要するワークロード — 決定（2026-12-09）
+### DESIGN-6 : Workloads whose verdict needs Q's current value — Decided (2026-12-09)
 
-- **論点**: `tsdetect`（OPEN-1 の (c)）では、判定に効くのは状態機械（警報）の **現在値** である。DESIGN-3 の規則（要素ごとの関数は凍結値しか読まない）のもとでは `decide` は最大 E−1 要素前の警報状態を読むことになり、E を 8 にした時点で検出を取りこぼし始め、遅れは平均 E/2 増える（OPEN-7 の実測ログ）。OPEN-7 の判断基準では E=1 になり、レーンに配る View を要素ごとに更新することになる。
-- **zscreen との違い**: zscreen の判定は M（それまでの分布）から導く閾値を読み、分布は安定しているので凍結が効きにくい（E=1024 で 100 万件中 24 件）。tsdetect の判定は Q の状態機械を読み、状態機械は 1 要素で反転しうる。**凍結が効くのは「M から導く判定」で、「Q の現在値を読む判定」には効かない**、というのが 2 本で見えた区別である。
-- **観察**: tsdetect の View は Q だけから作られ、M を読まない。レーン側の仕事（`contribute` と、警報ビットを読むだけの `decide`）は軽く、重い仕事は最初から逐次コアの `advance` にある。したがって E=1 の代償は「並列性を失う」ことより、「View を毎要素配り直す」こと（ここでは 1 ビット）と、M の合成を毎要素行うことにある。
-- **候補**（いずれも仕様の変更を要する。まだ選ばない）:
-  - (a) 現状のまま、こうしたワークロードは E=1 とする。意味論は変えない。View が毎要素変わるので、レーンへの配り直しの頻度が最大になる。
-  - (b) 判定を二段にする。凍結 View を読む並列部分と、逐次コアが `advance` の直後に生きた Q から出す部分（例: `gate : &Q -> Item -> Verdict`、M を読まない）に分け、両者の論理積などで最終判定とする。INV-5 は保たれる（Q を読んで判定を作るだけで、M にも Q にも書かない）。逐次コアの仕事が増えるが、警報ビットの読み出し程度なら小さい。
-  - (c) Q の一部を「判定用の小さな状態機械」として切り出し、レーンの手前で逐次に評価してから配る。(b) をハードウェア構造の側から言い直したもので、3.5 の構造図に段が一つ増える。
-- **決める前に要る情報**: 残り 2 本（(a) 集計のみ、(d) 上位 K 件）に、Q の現在値を読む判定があるか。(d) は判定に M（現在の上位 K の下限）を読むはずなので、zscreen 側に入ると予想するが、未確認。
-- **(d) の結果（2026-12-09）**: 予想どおり M 側。topk はすべて M に落ち、Q は空で、判定は M から導く K 番目を読む。凍結による劣化は「余分な候補」だけで、取りこぼしは構造的に起こらない（K 番目は増える一方なので、凍結値は生きた値を超えない）。したがって 3 本の時点で、Q の現在値を読む判定は tsdetect だけであり、「状態機械を持つワークロードに固有」という整理と矛盾しない。
-- **凍結が効く条件の言い直し**（3 本から）: 判定が読む値が単調（topk の K 番目）か、ゆっくりしか動かない（zscreen の分布）なら、凍結の代償は小さく、しかも方向が決まっている（topk では余分のみ）。1 要素で反転しうる値（tsdetect の警報）を読む判定には効かない。
-- **4 本の時点**: Q の現在値を読む判定は tsdetect だけ。aggregate は判定が無い。「状態機械を持つワークロードに固有」という整理は 4 本と矛盾しない。判断の材料は揃ったが、サンプルは 1 本である。
-- **判断材料（2026-12-09）**:
-  - **E=1 の代償の実測**（ソフトウェア、Rust のレーン、100 万件、テキストの読み込みを含む全体時間、3 回の最小値）: tsdetect は E=1 で 0.187 秒、E=4096 で 0.189 秒で、差がない。zscreen は 0.394 秒と 0.230 秒（E=1 で約 1.7 倍。`view` が境界ごとに i128 の整数平方根を取るため）。topk は 0.329 秒と 0.295 秒。aggregate は 2.436 秒と 1.237 秒（約 2 倍。境界ごとに 4 KB の M を合成するため）。E=1 の代償は、境界ごとの仕事（`view` の計算、レーンの部分 M の合成）の大きさで決まる。tsdetect はどちらも小さいので、ソフトウェアでは E=1 は事実上ただである。
-  - **`gate` の利得はどこにあるか**: E=1 と `gate` が失うものは、逐次コアが要素ごとに判定に関わる点では同じである。違いは **M の同期の頻度** にある。E=1 では、境界ごとに全レーンの部分 M を合成して View を作り直す。ハードウェアでは要素ごとに merge 木を一往復して全レーンに配り直すことになり、レーンの数によらず要素 1 個ずつしか進めない。`gate` があれば、M から導く部分は E ごとに凍結したまま、Q の現在値から導く部分だけを逐次コアが要素ごとに出せる。逐次コアはどのみち要素ごとに `advance` を回しているので、M の同期は増えない。つまり **`gate` の利得は「View の部分ごとに更新頻度を分けられる」ことである。**
-  - **4 本でその利得が要るか**: 要らない。利得が出るのは、M から導く値と Q の現在値の **両方** を読む判定である。zscreen と topk は M だけ、tsdetect は Q だけ、aggregate は判定がない。tsdetect の View は M を読まないので、E=1 でも M を要素ごとに同期する必要は本来ない。ただしエンジンも回路もそれを知る手段を持たない（`view` の署名が M を受け取るため）。
-  - **私（実装側）の推奨**: 今は `gate` を入れない（候補 (a)、tsdetect は暫定の E=4 か E=1 で走る）。再検討する条件は「M から導く値と Q の現在値の両方を読む判定を持つワークロードが出たとき」。そのとき入れるものは、`gate` という名前の追加署名より、`view` を M 由来の部分と Q 由来の部分に分けて更新頻度を変えられる形として設計する方が筋がよい（tsdetect の「View が M を読まない」こともそれで表現できる）。
-  - **状態**: 決定（下記）。
-- **決定**: `gate` は入れない（候補 (a)）。`gate` の本質は「View の部分ごとに更新頻度を分けられる」ことで、それが要るのは M 由来の値と Q の現在値の両方を読む判定だけである。4 本中そういうワークロードは無い。1 本も必要としない機能を意味論に足すのは早すぎる。Q の現在値を読む判定を持つワークロード（tsdetect）は、許容誤差から決まる小さな E で走る。M 側のレーン分割はそのまま機能する。
-- **記録しておく無駄（F-3 での判断材料）**: tsdetect の View は M を読まない。しかし `view : &M -> &Q -> View` の引数に M があるため、エンジンも回路もそれを知る手段がない。小さな E（E=1 なら要素ごと）で走る tsdetect は、ハードウェアでは境界ごとに全レーンの部分 M を merge 木で合成して View を作り直すことになるが、その View は M の値を一切使っていない。**完全に無駄な同期**である。ソフトウェアでは M が小さいので実測上はただ（E=1 と E=4096 で 0.187 秒と 0.189 秒）だが、回路では merge 木の往復と配り直しの遅延として効く。
-- **将来の受け皿**: `view` を `view_m : &M -> ViewM` と `view_q : &Q -> ViewQ` に分ける形は、二つの問題を同時に解く。(1) ViewM が空であることが型に現れ、M の同期が不要だと静的に分かる（tsdetect の無駄が消える）。(2) M 由来と Q の現在値の両方を読む判定が出たとき、ViewM は E ごと、ViewQ は要素ごとと、更新頻度を分ける受け皿になる（`gate` の役割）。**今は入れない。** F-3 で回路を書いたときに、この無駄が実際にどれだけ効くかを測り、それを判断材料にする。
-- **`gate` の懸念として残っている点**: 逐次コアを律速にしないか。tsdetect の `advance` は平方根 1 回を含み、そこに判定の一部が乗る。逐次コアの所要時間はまだ測っていない（OPEN-4 の切り分けと合わせて測る）。
+- **Issue**: in `tsdetect` ((c) of OPEN-1), what matters for the verdict is the **current value** of the state machine (the alarm). Under DESIGN-3's rule (per-element functions read only frozen values), `decide` reads the alarm state from up to E−1 elements earlier; at E = 8 it starts missing detections, and the delay grows by E/2 on average (Measurement log of OPEN-7). OPEN-7's criterion gives E=1, which means updating the View distributed to the lanes per element.
+- **Difference from zscreen**: zscreen's verdict reads a threshold derived from M (the distribution so far), and the distribution is stable, so freezing hardly matters (24 items out of 1,000,000 at E=1024). tsdetect's verdict reads Q's state machine, and a state machine can flip in one element. **Freezing works for "verdicts derived from M" and not for "verdicts that read Q's current value"**: that is the distinction seen in 2 workloads.
+- **Observation**: tsdetect's View is built from Q alone and does not read M. The lane-side work (`contribute`, and a `decide` that only reads the alarm bit) is light, and the heavy work sits in the sequential core's `advance` from the start. So the cost of E=1 lies less in "losing parallelism" than in "redistributing the View every element" (here 1 bit) and composing M every element.
+- **Candidates** (all require a spec change; not chosen yet):
+  - (a) As is: such workloads use E=1. The semantics do not change. The View changes every element, so the frequency of redistribution to the lanes is maximal.
+  - (b) Split the verdict in two: a parallel part that reads the frozen View, and a part that the sequential core produces from the live Q right after `advance` (e.g. `gate : &Q -> Item -> Verdict`, not reading M); the final verdict is, for example, their logical AND. INV-5 is preserved (it only reads Q to produce a verdict, writing to neither M nor Q). The sequential core's work grows, but it is small if it is about reading the alarm bit.
+  - (c) Cut out part of Q as "a small state machine for the verdict", evaluate it sequentially in front of the lanes, then distribute. This restates (b) from the side of the hardware structure, and adds one stage to the structure diagram of 3.5.
+- **Information needed before deciding**: whether the remaining 2 ((a) aggregation-only, (d) top K) have verdicts that read Q's current value. (d) should read M (the lower bound of the current top K) for its verdict, so it is expected to fall on zscreen's side, but not confirmed.
+- **Result for (d) (2026-12-09)**: on the M side, as expected. topk falls entirely into M, Q is empty, and the verdict reads the K-th derived from M. The only degradation from freezing is "extra candidates"; misses structurally cannot occur (the K-th only increases, so the frozen value never exceeds the live one). So at 3 workloads, tsdetect is the only one whose verdict reads Q's current value, consistent with the framing "specific to workloads with a state machine".
+- **Restating when freezing works** (from 3 workloads): if the value the verdict reads is monotone (topk's K-th) or moves only slowly (zscreen's distribution), the cost of freezing is small and its direction is fixed (only extras for topk). It does not work for verdicts that read a value that can flip in one element (tsdetect's alarm).
+- **At 4 workloads**: tsdetect is the only one whose verdict reads Q's current value. aggregate has no verdict. The framing "specific to workloads with a state machine" is consistent with all 4. The material for a decision is in, but the sample is 1 workload.
+- **Material for the decision (2026-12-09)**:
+  - **Measured cost of E=1** (software, Rust lanes, 1,000,000 items, total time including reading the text, minimum of 3 runs): tsdetect takes 0.187 s at E=1 and 0.189 s at E=4096, no difference. zscreen takes 0.394 s and 0.230 s (about 1.7 times at E=1, because `view` takes an i128 integer square root at each boundary). topk takes 0.329 s and 0.295 s. aggregate takes 2.436 s and 1.237 s (about 2 times, because it composes a 4 KB M at each boundary). The cost of E=1 is determined by the size of the per-boundary work (computing `view`, composing the lanes' partial Ms). For tsdetect both are small, so in software E=1 is effectively free.
+  - **Where `gate`'s gain lies**: E=1 and `gate` lose the same thing, in that the sequential core takes part in the verdict per element. The difference is **how often M is synchronized**. With E=1, at each boundary all lanes' partial Ms are composed and the View rebuilt. In hardware that means a round trip through the merge tree and redistribution to all lanes per element, advancing only one element at a time regardless of the number of lanes. With `gate`, the part derived from M stays frozen per E, and only the part derived from Q's current value is produced by the sequential core per element. The sequential core runs `advance` per element anyway, so M synchronization does not increase. In other words, **`gate`'s gain is "the update frequency can be split per part of the View".**
+  - **Do the 4 workloads need that gain**: no. The gain arises for verdicts that read **both** a value derived from M and Q's current value. zscreen and topk read only M, tsdetect only Q, and aggregate has no verdict. tsdetect's View does not read M, so even at E=1 there is in principle no need to synchronize M per element. However, neither the engine nor the circuit has a way to know that (because `view`'s signature takes M).
+  - **My (the implementer's) recommendation**: do not add `gate` now (candidate (a); tsdetect runs at the provisional E=4 or E=1). The condition for reconsidering is "when a workload appears whose verdict reads both a value derived from M and Q's current value". What to add then is better designed as a form that splits `view` into an M-derived part and a Q-derived part with different update frequencies, rather than an extra signature named `gate` (that would also express tsdetect's "the View does not read M").
+  - **Status**: decided (below).
+- **Decision**: do not add `gate` (candidate (a)). The essence of `gate` is "the update frequency can be split per part of the View", and that is needed only by verdicts that read both an M-derived value and Q's current value. None of the 4 workloads is like that. Adding to the semantics a feature that not one workload needs is premature. Workloads whose verdict reads Q's current value (tsdetect) run with a small E determined by their tolerance. Lane splitting on the M side works as is.
+- **Waste to record (material for decisions in F-3)**: tsdetect's View does not read M. But because M is in the arguments of `view : &M -> &Q -> View`, neither the engine nor the circuit has a way to know that. In hardware, tsdetect running with a small E (per element at E=1) would compose all lanes' partial Ms through the merge tree and rebuild the View at each boundary, yet that View uses none of M's values. It is **completely wasted synchronization**. In software M is small, so it is free as measured (0.187 s and 0.189 s at E=1 and E=4096), but in a circuit it costs the latency of the merge-tree round trip and redistribution.
+- **Future home**: splitting `view` into `view_m : &M -> ViewM` and `view_q : &Q -> ViewQ` solves two problems at once. (1) That ViewM is empty shows up in the type, so it is known statically that M synchronization is unneeded (tsdetect's waste disappears). (2) When a verdict appears that reads both an M-derived value and Q's current value, it becomes the home for splitting update frequencies, ViewM per E and ViewQ per element (the role of `gate`). **Not added now.** When the circuit is written in F-3, measure how much this waste actually costs and use that as material for the decision.
+- **Remaining concern about `gate`**: whether it makes the sequential core the bottleneck. tsdetect's `advance` includes one square root, and part of the verdict would ride on it. The time the sequential core takes has not been measured yet (to be measured together with OPEN-4's separation).
 
-### DESIGN-7 : 最初のエポックの効果 — 決定（2026-12-09）
+### DESIGN-7 : The first epoch's effect — Decided (2026-12-09)
 
-- **論点**: DESIGN-3 は意味論を全域にするため、最初のエポックに `view(init())` を読ませた。`view(init())` が意味のある値を持たないワークロード（zscreen の閾値、topk の K 番目）では、最初のエポックの E 要素の判定が情報なしで決まる。topk ではその E 要素がすべて通り、zscreen ではすべて落ちる。OPEN-7 の実測で、E を上げたときの差の大部分（zscreen の E=16384 で 196 件中 185 件、topk の E=1024 で 889 件中 873 件）がここから来ていた。凍結そのものの代償はそれよりずっと小さい（OPEN-7 の実測ログ）。
-- **大事な点**: 測定から最初のエポックを除けば、凍結の代償の評価は正しくなる。しかし実際の実行では最初のエポックの効果は残る。測定方法の問題と、意味論の問題は別である。
-- **候補**（どれも暖機期間の特例は作らない。判定を未定義にする要素はない）:
-  - (a) 現状のまま。最初の E 要素の判定は初期値に従う。E を大きく取るワークロードほど、立ち上がりで多くを通す（または落とす）。
-  - (b) エポック境界の位置を、要素数だけで決まる **立ち上がりの列** にする。例: 境界を 1, 2, 4, …, E の位置に置き、以降 E ごと。境界は依然として要素数だけで決まるので、バルクサイズとレーン数は意味論に現れない。意味論に現れるパラメータは E から「E と立ち上がりの列」になる。最初のエポックの効果は log₂E 個の短いエポックに縮む。
-  - (c) ワークロードが `init` を意味のある初期値にする（例: zscreen なら事前に与えた分布）。モデルは変えずに、ワークロード側の責任とする。前段フィルタとして事前知識がある場合には自然だが、ない場合は解けない。
-- **4 本の時点**: 最初のエポックの効果が出るのは `view(init())` が意味のある値を持たない 2 本（zscreen、topk）。tsdetect では `view(init())`（警報なし）が正しい初期値なので効果は小さく、aggregate は View が空なので無い。
-- **判断材料（2026-12-09、`bench/epochs.rs` の `ramp`）**: (b) の立ち上がりの列（境界を 1, 2, 4, …, E の位置に置き、以降 E ごと）を、エンジンを変えずに公開 API で模擬して測った。
-  - zscreen（判定の差）: E=4096 で固定 51 件 → 立ち上がり 10 件、E=16384 で 196 → 19 件。許容誤差（0.01% 未満）を満たす最大の E は、固定で 4096、立ち上がりで 16384 以上（測った範囲すべて）。
-  - topk、i.i.d.（余分な候補）: E=256 で 181 → 52（14.2%）、E=1024 で 889 → 71（19.3%）、E=16384 で 16,169 → 111（30.2%）。取りこぼしは全 E で 0 のまま。許容誤差（10% 未満、置き値）を満たす最大の E は固定でも立ち上がりでも 64（立ち上がりの E=128 は 10.4% で僅かに超える）。残る余分は、K 番目が速く動く序盤に倍々で伸びるエポックが当たるためで、列の伸び方を緩める（例えば 1.5 倍ずつ）と減る見込みだが、未計測。
-  - topk、上昇傾向: E=1024 で 1,016 → 198（6.0%）。E=4096 では 4,459 → 631（19.2%）で、ここからは凍結そのものの代償が支配する。
-  - **代償**: 境界が log₂E 個増える（E=4096 で 12 個、100 万件なら最初の 4096 要素だけに入る）。各境界は `view` の計算 1 回と部分 M の合成 1 回。全体への影響は無視できる大きさ。
-  - **私（実装側）の推奨**: (b) を採る。DESIGN-3 の原則（境界は要素数だけで決まる、暖機期間の特例なし）を保ったまま、初期化由来の差の大部分を消せる。意味論に現れるパラメータは「E と立ち上がりの列」になる。列は当面「1, 2, 4, …, E」で固定し、伸び方を変えるかは OPEN-7 の測定で決める。
-- **決定**: (b)。境界を立ち上がりの列（b_0 = 1、b_{j+1} = b_j + min(b_j, E)。すなわち 1, 2, 4, …, E の後 E ごと）に置く。数字が決定的だった（zscreen E=16384 で判定の差 196 → 19、topk i.i.d. E=1024 で余分 889 → 71、取りこぼしは 0 のまま、代償は境界が log₂E 個増えるだけ）。意味論に現れるパラメータは「E と境界の列」になる。列は当面この倍々の形に固定し、伸び方は OPEN-7 で決める。[bss.md](bss.md) 2.3 とエンジンに反映し、テスト（境界の位置を列から計算して検査する）と `bench/epochs.rs`（変更前の固定境界を模擬して比較する）を合わせた。
-- **回路での代償（実測、2026-12-11、zscreen を端から端まで回路にして。DESIGN-8 実測 12）**: ソフトでは「全体への影響は無視できる」としたが、回路では境界が止まり時間として直接出る。
-  - 境界 1 回に約 280 クロック、ホストが項目を入れられない。内訳は、View の計算 192 クロックと、レーンと Q のパイプラインが空になるのを待つ時間。
-  - E = 16384 の立ち上がりでは、境界が 1, 2, 4, …, 256 件目に来るあいだ（9 回）だけで約 2,500 クロック止まり、最初の 256 件は 1 件あたり約 10 クロックかかる。立ち上がりの間は、ほぼ View を計算している。
-  - その後は 16,384 件ごとに 280 クロックで、1 件あたり 0.017 クロック。800 万件では境界は 502 回、止まりは 149,451 クロックで、全体の 1.4% だった（フレームの切れ目による待ちは 24%）。
-  - E = 64 のビルドでは、64 件ごとに 280 クロックで、1 件あたり 5.4 クロックになった。**View が 192 クロックかかることは、境界が E 件に 1 回なら無視できるが、境界が詰まると支配的になる。** View を速くするか（平方根の経路を直す、ビットを 2 つずつ進める）、境界の間でレーンを止めない形（次のエポックの項目を、新しい View が来るまで溜める）を検討する材料にする。
-  - **tsdetect での実測（2026-12-11、DESIGN-8 実測 16）**: E = 4 で境界は 4 件ごとに来るが、止まりは境界 1 回に 1 クロック（1 件あたり 0.25 クロック、全体の 2.2%）だった。tsdetect の View は Q の警報と、M のうち件数だけを読み（件数の上限を超えたか。[bpu.md](bpu.md) 3.6）、その件数は制御が自分で数えているので、境界でレーンを空にする必要がなく、Q も境界の時点で空だからである。**境界の重さは E の大きさではなく、View が M の何を読むかと、View の計算の重さで決まる。** 件数のように、制御が M とは別に数えられるものだけを読むなら、境界でレーンを空にする必要はなく軽い（tsdetect は件数の上限のために M の件数を読むが、境界は 1 クロックのまま）。S や SS のように M の中身そのものを読むなら、境界でレーンを空にして M を合わせる必要がある（zscreen）。
-  - **topk での実測（2026-12-11、DESIGN-8 実測 17）で、上の結論をもう一段直す。** topk は E = 64 で、View が M の中身（K 番目）を読む。重くなるはずの組み合わせだったが、境界は 1 回 1 クロック（全体の 1.5%）だった。M のレーンが 1 クロックで挿入する形で、空にするのに 1 クロックしかかからないためである。**境界の重さを決めるのは、M を読むかどうかではなく、M を読むならレーンを空にするのにかかる時間（レーンのパイプラインの深さ）と、View の計算の時間である。** zscreen が重かったのは、ρ の回路のフレームが深く（空にするのに数十クロック）、View の計算に 192 クロックかかったからだった。E はその時間に掛かる回数を決めるだけである。
-  - **aggregate（2026-12-11、DESIGN-8 実測 18）は、この結論の、両方が 0 になる端にあたる。** View は空で、M を読まないので、レーンを空にする必要が無い。View の計算も無い。回路にはエポックの制御そのものを置かず、境界の止まりは 0 クロックである。ただしこれは、測って出た値ではなく、作りの上でそうなっている。
-- **topk に残る余分**: 立ち上がりの列でも、topk（i.i.d.）は E=128 で余分 10.4% が残り、仮の 10% を僅かに超える。列を 1.5 倍ずつ伸ばす形にすれば減る見込みだが、未計測。**10% は根拠のない置き値なので、ここで基準を調整しない**（数字を基準に合わせにいくと、置き値が既成事実になる）。後段が許容誤差を決めるときに、この数字と列の伸び方を一緒に扱う。
-- **当時の状態の記録**: 判断待ちだった時点の見立ては次の通り。(b) が DESIGN-3 の原則（境界は要素数で決まる、特例なし）を保ったまま効果を消せる唯一の案に見えるが、意味論の変更なので、(a) 集計のみを書いて 4 本揃ってから判断する。
+- **Issue**: DESIGN-3 made the first epoch read `view(init())` to make the semantics total. In workloads where `view(init())` has no meaningful value (zscreen's threshold, topk's K-th), the verdicts on the first epoch's E elements are decided without information. In topk all of those E elements pass; in zscreen all are dropped. In OPEN-7's measurements, most of the difference when raising E (185 of 196 items at E=16384 for zscreen, 873 of 889 at E=1024 for topk) came from here. The cost of the freeze itself is much smaller than that (Measurement log of OPEN-7).
+- **Key point**: excluding the first epoch from the measurement makes the evaluation of the freeze's cost correct. But in an actual run the first epoch's effect remains. The measurement-method problem and the semantics problem are separate.
+- **Candidates** (none creates a special case for a warm-up period; no element gets an undefined verdict):
+  - (a) As is. The verdicts on the first E elements follow the initial value. The larger the E a workload takes, the more it passes (or drops) during warm-up.
+  - (b) Make the positions of the epoch boundaries a **warm-up sequence** determined only by the element count. Example: place boundaries at positions 1, 2, 4, …, E, and every E thereafter. Boundaries are still determined only by the element count, so the bulk size and the number of lanes do not appear in the semantics. The parameter that appears in the semantics changes from E to "E and the warm-up sequence". The first epoch's effect shrinks to log₂E short epochs.
+  - (c) The workload makes `init` a meaningful initial value (e.g. for zscreen, a distribution given in advance). The model does not change; it becomes the workload's responsibility. Natural when there is prior knowledge as a front-end filter, but unsolvable when there is none.
+- **At 4 workloads**: the first epoch's effect appears in the 2 where `view(init())` has no meaningful value (zscreen, topk). In tsdetect `view(init())` (no alarm) is the correct initial value, so the effect is small, and aggregate has none because its View is empty.
+- **Material for the decision (2026-12-09, `ramp` in `bench/epochs.rs`)**: (b)'s warm-up sequence (boundaries at positions 1, 2, 4, …, E, and every E thereafter) was simulated through the public API without changing the engine, and measured.
+  - zscreen (verdict differences): at E=4096, fixed 51 items → warm-up 10 items; at E=16384, 196 → 19 items. The largest E satisfying the tolerance (under 0.01%) is 4096 with fixed boundaries and 16384 or more with warm-up (the whole measured range).
+  - topk, i.i.d. (extra candidates): E=256 181 → 52 (14.2%), E=1024 889 → 71 (19.3%), E=16384 16,169 → 111 (30.2%). Misses stay 0 at every E. The largest E satisfying the tolerance (under 10%, a placeholder value) is 64 with both fixed and warm-up (warm-up at E=128 is 10.4%, slightly over). The remaining extras are because epochs doubling in length land on the early phase where the K-th moves fast; making the sequence grow more slowly (e.g. by 1.5 times each) is expected to reduce them, but not measured.
+  - topk, upward trend: E=1024 1,016 → 198 (6.0%). At E=4096, 4,459 → 631 (19.2%), and from here the cost of the freeze itself dominates.
+  - **Cost**: log₂E more boundaries (12 at E=4096; for 1,000,000 items they fall only within the first 4096 elements). Each boundary is one computation of `view` and one composition of partial Ms. The effect on the whole is negligible.
+  - **My (the implementer's) recommendation**: adopt (b). It removes most of the initialization-derived differences while keeping DESIGN-3's principles (boundaries are determined only by the element count; no special case for a warm-up period). The parameter that appears in the semantics becomes "E and the warm-up sequence". The sequence is fixed at "1, 2, 4, …, E" for now, and whether to change how it grows is decided by OPEN-7's measurements.
+- **Decision**: (b). Place the boundaries on the warm-up sequence (b_0 = 1, b_{j+1} = b_j + min(b_j, E); i.e. 1, 2, 4, …, E, then every E). The numbers were decisive (zscreen at E=16384, verdict differences 196 → 19; topk i.i.d. at E=1024, extras 889 → 71, misses still 0; the cost is only log₂E more boundaries). The parameter that appears in the semantics becomes "E and the sequence of boundaries". The sequence is fixed in this doubling form for now, and how it grows is decided in OPEN-7. Reflected in [bss.md](bss.md) 2.3 and the engine, together with tests (checking the boundary positions computed from the sequence) and `bench/epochs.rs` (simulating the pre-change fixed boundaries for comparison).
+- **The cost in a circuit (measured 2026-12-11, with zscreen in a circuit end to end; DESIGN-8 Measurement 12)**: in software this was called "negligible for the whole", but in a circuit the boundaries show up directly as stall time.
+  - Each boundary takes about 280 clocks during which the host cannot feed items. The breakdown is 192 clocks of View computation plus the time waiting for the lanes and Q's pipeline to drain.
+  - In the warm-up for E = 16384, while the boundaries come at items 1, 2, 4, …, 256 (9 times), it stalls about 2,500 clocks, and the first 256 items take about 10 clocks per item. During warm-up it is mostly computing the View.
+  - After that it is 280 clocks every 16,384 items, 0.017 clocks per item. For 8 million items there were 502 boundaries and 149,451 clocks of stall, 1.4% of the total (the wait from frame breaks was 24%).
+  - In the E = 64 build, it was 280 clocks every 64 items, 5.4 clocks per item. **The View taking 192 clocks is negligible if a boundary comes once per E items, but becomes dominant when boundaries are close together.** This is material for considering making the View faster (fix the square-root path, advance 2 bits at a time) or a form that does not stall the lanes between boundaries (buffer the next epoch's items until the new View arrives).
+  - **Measured on tsdetect (2026-12-11, DESIGN-8 Measurement 16)**: at E = 4 a boundary comes every 4 items, but the stall was 1 clock per boundary (0.25 clocks per item, 2.2% of the total). This is because tsdetect's View reads Q's alarm and, of M, only the count (whether it exceeded the count limit; [bpu.md](bpu.md) 3.6), and that count is counted by the control itself, so there is no need to drain the lanes at a boundary, and Q is also empty at the time of the boundary. **The weight of a boundary is determined not by the size of E but by what of M the View reads and how heavy the View computation is.** If it reads only things the control can count separately from M, like the count, there is no need to drain the lanes at a boundary and it is light (tsdetect reads M's count for the count limit, but the boundary stays at 1 clock). If it reads M's contents themselves, like S or SS, the lanes must be drained at the boundary to bring M together (zscreen).
+  - **Measured on topk (2026-12-11, DESIGN-8 Measurement 17), which corrects the conclusion above one step further.** topk is E = 64, and its View reads M's contents (the K-th). That was the combination that should have been heavy, but a boundary was 1 clock each (1.5% of the total). This is because M's lane is a form that inserts in 1 clock, so draining it takes only 1 clock. **What determines the weight of a boundary is not whether M is read, but, if M is read, the time to drain the lanes (the depth of the lanes' pipeline), and the time to compute the View.** zscreen was heavy because ρ's circuit frames are deep (draining takes tens of clocks) and the View computation took 192 clocks. E only determines how many times that time is incurred.
+  - **aggregate (2026-12-11, DESIGN-8 Measurement 18) is the end of this conclusion where both are 0.** The View is empty and does not read M, so there is no need to drain the lanes. There is no View computation either. The circuit has no epoch control at all, and the boundary stall is 0 clocks. However, this is not a measured value; it is so by construction.
+- **Extras remaining in topk**: even with the warm-up sequence, topk (i.i.d.) keeps 10.4% extras at E=128, slightly over the provisional 10%. Growing the sequence by 1.5 times each is expected to reduce this, but not measured. **10% is a placeholder value with no grounds, so the criterion is not adjusted here** (adjusting the criterion to fit the numbers would make the placeholder value a fait accompli). When the downstream decides the tolerance, this number and how the sequence grows are handled together.
+- **Record of the state at the time**: the conjecture while awaiting a decision was as follows. (b) appears to be the only proposal that removes the effect while keeping DESIGN-3's principles (boundaries are determined by element count; no special cases), but since it is a change to the semantics, the decision is made after writing (a) aggregation-only so that all 4 are in.
 
-### DESIGN-8 : M 側を回路にするときのカーネルの形 — 方針決定（2026-12-10）: ρ の足りないところは Bluespec で補う
+### DESIGN-8 : The shape of the kernel when putting the M side in a circuit — direction decided (2026-12-10): what ρ lacks, Bluespec fills in
 
-- **論点**: F-1 の zscreen の ρ カーネル（`rho/zscreen.rho`）は、区間 4096 行を 1 回で処理する CPU 向けの形である。これをそのまま回路にすると BSS の形にならない。
-- **実測 1: 今のカーネルをそのまま回路にする**（rhoc 1.7.0、`--emit-sv --fixed 64.16`、yosys 0.67 の `synth_ecp5`、Verilator 5.050）。
-  - 回路の出力ポートは OUTPUT（PASS）の 1 つだけで、**M（N、limb の和、極値、HIST）には出口がない**。合成すると M の計算は丸ごと消え、残るのは PASS の経路だけ（EBR 32 個、FF 886、LUT4 306、MULT18X18D 4）。
-  - 引き伸ばしを読み直すため、rhoc は区間全体を取り込む replay メモリを 5 つ作る（計 274,432 セル、64 ビットで 17,152 kbit）。BIN は 4096 × 32 = 131,072 セルある。
-  - PASS は 4096 行すべてで正しく、8,198 クロックだった（約 2 クロック / 要素）。
-  - **記憶素子が持つのは区間（D に比例する量）であり、R ではない。** 1 クロックに 1 セルなので、HIST まで回すと区間あたり 131,072 クロック（約 32 クロック / 要素）かかる。
-- **実測 2: M を項目から項目へ運ぶ walk（`⍀`）の形で試作した**（本番のコードではない。scratchpad で書いた。M の 8 つのスカラーと HIST[32] を運ぶ。M の全フィールドを出力に効かせるため、OUTPUT = HIST + W ×（スカラーの和）とし、W は実行時の入力にした）。
-  - **出力は項目数 64・256・1024 のすべてで、厳密な有理数の参照と一致した**（W = 0 と 1）。PASS は出力していない。
-  - **クロック数は項目数に正確に線形**: 64 → 4,616、256 → 18,248、1024 → 72,776。3 点とも 71·n + 72 に乗る。1 項目に 71 クロックかかる。ラウンドを 1 項目ずつ順に回し、ラウンド内で HIST の 32 セルを 1 クロック 1 セルで流すためと見ている（見立て）。
-  - **記憶素子数は R と一致しない。** FF は 10,033〜10,045 ビット（n にほぼよらない。カウンタの幅だけ増える）で、運ぶ M（40 セル × 64 ビット = 2,560 ビット = 320 B、zscreen の |M| と同じ）の約 3.9 倍。生成された SV を読むと、運ぶ空間は読む側と書く側の 2 面を持ち、walk の後の値を別に持つ。加えて分散 RAM（TRELLIS_DPR16X4）が 320、乗算器（MULT18X18D）が 73 ある。
-  - **走査する入力全体を取り込むメモリがある**（`wm0_src [0:n-1] // FXS, captured`）。EBR は n = 64・256 で 2 個、1024 で 4 個に増える（1024 × 64 ビット = 4 × 16 Kbit）。回路の入力には `in_valid` だけで受け手側の `ready` がなく、1 項目に 71 クロックかかる間も入力は 1 クロックに 1 つ来る前提なので、全部を溜めることになる（見立て）。**このままでは記憶素子が D に比例する。**
-- **ビット幅**: 試したのは 64.16（整数部 48 ビット、符号を含む）。zscreen の判定は整数の FX（|FX| ≤ 2³¹）と境界 lo, hi（最大 `NO_BOUND` = 2⁴⁰）の比較なので、整数部は符号を含めて 42 ビット以上要る。M の和は区間 4096 行で QLL ≤ 4096 · (2¹⁶ − 1)² < 2⁴⁴ なので、符号を含めて 46 ビット以上要る。**32.16 では FX と HI があふれ、全件が通過になった。4096 件中 1,243 件の判定が変わった。** 小数部は判定に効かず、記録（HIST）にだけ効く。試作では小数部 16 ビットで HIST が厳密に一致したが、試験データの平均（0.5）と分散の逆数（1/8）が 2 進で正確に表せる値だった。一般の値では OPEN-5 の数字（平均 32 ビット、分散とその逆数 24 ビット）が要る。
-- **ρ の回路の幅は 1 つの W.F だけ**で、空間ごとに幅を宣言できない。64 ビットのセルで 16 ビットの limb を掛けるので、乗算器は 18×18 を複数つないだものになる（5 つの積で 73 個）。OPEN-5 の「ビット幅はワークロードが宣言する」は、今の ρ の回路では空間ごとには書けない。
-- **未決定。** 材料は次の通り。
-  - (1) walk の形で ρ に書く。記憶素子が R に近づくには、入力に `ready` を付けて取り込みメモリをなくすこと、運ぶ空間の 2 面と後の値の重複を減らすことが要る。どちらも ρ の回路の側の話である。
-  - (2) ρ の walk の回路は使わず、Bluespec で M のレーンを書く。ρ はゴールデンモデルになる（[bpu.md](bpu.md) 7 章の「足りない場合」）。
-  - (3) 今の区間カーネルの形を保ち、区間をレーンの入力バッファとして明示的に R の外に置く。これは BSS の「状態は R に有界」を回路で示すという F-3 の完了条件に合わない。
-  - 判断する前に、ρ 側に (1) の 2 点が入る見込みがあるかを確かめる。
-- **ρ 側の回答（2026-12-10）**: 上の回路の事実は、ρ のコード（`src/codegen/sv.rs`）で確かめられた。出力ポートは OUTPUT と `out_valid` だけで、入力は `valid` だけで `ready` はない。walk は走査する入力全体を `wm{k}_src` に取り込み、運ぶ状態を `_a` / `_b` の 2 面で持ち、walk 後の値 `wx` を別に持つ。
-- **方針（2026-12-10）: ρ に足りないところは、ρ を変えずに Bluespec で補う。** 上の (1)〜(3) の検討は、足りないところをすべて ρ 側に直してもらう前提に立っていた。それは誤りで、そもそもの分担（[bpu.md](bpu.md) 7 章）は「ρ が出さない制御は Bluespec が受け持つ」である。背圧や出口の数は回路の接続口と制御の話で、ρ の言語の話ではない。walk の回路が入力全体を取り込むのも、固定の形の配列に対する言語としては自然な振る舞いである。ρ への要望として出しかけた 3 つ（入力の `ready`、複数の出力ポート、空間ごとの幅）は取り下げた。ρ は 1.7.0 のまま使う。
-  - **ρ が受け持つ**: 要素ごとに閉じた計算（`decide` の比較、`contribute` の limb の分割と積、`record` のビンの決定）。M を持たない。
-  - **Bluespec が受け持つ**: 入力の FIFO と背圧、View とエポック、ρ の回路の呼び出しと `rst`、出力を受けて M のレジスタに足し込むこと（merge）、M のフィールドごとのビット幅、出力。
-  - **背圧**: Bluespec の FIFO で受ける。M は Bluespec のレジスタに 1 面で持つので、入力を溜め込むことも、状態を 2 面持つこともない。
-  - **出口が 1 本**: ρ のプログラムを出力ごとに分け、同じ入力で並べて流す。
-  - **幅**: M のレジスタは Bluespec でフィールドごとに宣言する。ρ のプログラムは、プログラムごとに別の W.F で回路にできる。
-- **Rust の `view` に尺度 k を入れた**（2026-12-11）。回路と同じ k を Rust 本体が計算しないと、差動テストの相手がない。`view` は 1/var を 4 倍か 1/4 倍ずつ動かして [1, 4) に入れ（|k| ≤ 31、各段は正確）、記録は (d·2⁻ᵏ)²·(1/var·4ᵏ) を、d を ±8·2ᵏ で切り詰めてから計算する。2ᵏ は指数のビットから組み立てるので、要素ごとの経路に階層 C は増えない（INV-6 の検査は通る）。2 の冪を掛けても丸めは動かないので、z² は前の d²/var とビット単位で同じで、切り詰めた項目はどちらでも最上位のビンに入る。
-  - **確かめたこと**: CLI の出力（判定）は、6 つのデータ（800 万件の合成データ、分散の大きいもの・小さいもの・ごく小さいもの・ほぼ一定のもの・段差のあるもの）と rust・rho の 2 つのレーンで、バイト単位で変わらない。zscreen の `finalize` は何も出さないので、記録は CLI では見えない。そこでテスト `record_scale_moves_no_bin` が、分散 2⁻⁹⁰〜2⁶⁰、平均と項目を値域全体から取った 30 万通りで、k 入りの `record` のビンが前の式のビンと同じことを確かめる。倍率を 1 段ずらす変異と、切り詰めを ±2·2ᵏ に狭める変異は、どちらもこのテストで捕まる。
-  - ソフトの R は 376 → 384 B（View 32 → 40 B）。ハードの R は変わらない（回路の View はもともと k を持っていた）。
-- **ρ の回路の約束事**（BPU が ρ の回路を使うときに守ること。2026-12-10〜11）:
-  - **式の 1 行（flow 1 つ）が回路の 1 段になる。** 1 行に重い演算（64 ビットの積など）を 2 つ書くと、それが 1 段に入って周波数を決める。zscreen の record の積 2 つを 1 行に 1 つに分けただけで、レーン全体が 26.1 → 49.3 MHz になった（実測 7）。重い演算は 1 行に 1 つ書く。代わりに遅延と段のレジスタが増える。`--fuse` は逆向きで、段を減らす代わりに 1 段の経路を長くする。
-  - **背圧がない。出力は止められない。** 受け手は、出力をすべて受けられる深さを用意してから流す。深さは遅延の差で決まる（下の受け口の深さの項）。
-  - **フレームの途中で入力を途切れさせない**（下の ρ 側からの注意）。
-  - **フレームごとに `rst` する。** 回路は 1 フレームを処理すると次の入力を受けない。
-  - **実行時のスカラーを入力にすると、引き伸ばしのために全フレームを取り込む。** View は行ごとに同じ値を流し、定数はソースに数値で書く。
-  - **幅は回路全体で 1 つ（W.F、64 ビットまで）。** プログラムごとに選ぶ（OPEN-5）。
-- **ρ 側からの注意（2026-12-10）**:
-  - **1 フレームの中で入力を途切れさせない。** ρ の回路は、ソースの流れの位置合わせをクロック数で取る。一方、各段の遅延線は有効なセルが来たときだけ進む。フレームの途中で `in_valid` が途切れると、近傍を読む段と読まない段を組み合わせたところで値がずれる恐れがある（ρ 側の推測で、未確認）。Bluespec はフレームのセルを連続したクロックで流す。途切れを入れた入力でも Verilator で照合する。
-  - **区間をまとめて 1 フレームで流す。** 1 件を 1 フレームにすると、`rst` と遅延 5 クロックが毎回かかり、1 件あたり 7 クロック前後になる。要素ごとに閉じた計算なら、区間の項目をまとめて 1 フレームで流せば、1 クロックに 1 件の結果が出る。
-  - **（BPU 側で見つけたこと）フレームの入力に実行時のスカラーを渡すと、引き伸ばしのために全フレームを取り込む replay メモリが作られる**（実測 1 の PASS の段の 4096 セル、8,198 クロック）。View の値は、Bluespec が行ごとに同じ値を流す（形 [B, 1] の入力にする）。定数（ビンの境界など）は ρ のソースに数値で書く。どちらでも引き伸ばしは起きない見込み（照合で確かめる）。
-- **実測 3: ρ と Bluespec を組み合わせた M レーン**（2026-12-10。`hw/`。ソフトウェアの `RustLanes::segment` と同じ役割で、View を受け取り、区間の項目を流し、M の部分和と判定を返す。エポックと Q はまだ Rust に残す）。
-  - **ρ**（`hw/rho/*.rho`）: 1 件分の計算を、出力ごとに 7 つのプログラムに分けた。decide（PASS）、contribute（limb の上下と、その積 3 つ）、record（ビンの番号）。どれも形 [64, 1] のフレームで、View は行ごとに同じ値を流し、ビンの境界は定数で書いた。replay メモリは 1 つも作られない。幅は decide と contribute が 64.16、record が 64.28。
-  - **Bluespec**（`hw/bsv/ZScreenLane.bsv`）: 入力の FIFO と背圧、64 件がそろってから連続したクロックで流すこと、フレームごとの `rst`、区間の終わりの埋め行（出力は捨てる）、ρ の出力の受け取り、M のレジスタへの足し込み、判定の出口。ρ の回路には背圧がないので、判定の出口に 64 件分の空きがあるときだけ次のフレームを始める。
-  - **ρ 側の注意は実際に起きた。** フレームの途中で `in_valid` を途切れさせると、qhl・qll・bin が 3,200 件中 631〜927 件ずれる（pass と limb はずれない）。途中の値と元の入力を組み合わせる段で起きる。Bluespec は途切れなく流す。
-  - **record の幅は 64.16 では足りない。** 12,800 件で 505 件が Rust の f64 と食い違い、最大 31 ビン離れた（分散が大きいと 1/var が 0 に潰れる）。64.24 で 36 件、64.28 と 64.30 で 0 件。rhoc の回路は 64 ビットまでしか扱えない（80.32 以上は refused）。
-  - **64.28 でも、分散が非常に大きいと食い違う。** 1/var = 6.9×10⁻⁷ は小数部 28 ビットで 185 になり、0.3% ずれて 2 件が隣のビンに入った。逆に分散が非常に小さいと、1/var = 10¹² は 64.28 のセルに入らない（境界値の試験で見つけた。下記）。
-  - **View で尺度をそろえる。** View は符号つきの k（|k| ≤ 31）を選んで 1/var·4ᵏ を [1, 4) に正規化し、record は (d·2⁻ᵏ)² · (1/var)·4ᵏ を計算する。同じ z² で、1/var の大小によらず有効桁が保たれる。d·2⁻ᵏ があふれないよう、ρ のプログラムは先に d を ±8·2ᵏ で切り詰める。切り詰めた項目の z² は 64 以上で、最上位のビンの境界 (31/4)² ≈ 60 を超える。真の z² も同じビンに入るので、ビンは正確なまま。k は View に 6 ビット、切り詰めと倍率は Bluespec が k から組み合わせ回路で作る（状態を増やさない）。View の割り算と尺度の選択はエポックごとに 1 回で、`view` に階層 C を許した設計（[bpu.md](bpu.md) 3.2）がそのまま効く。
-  - **試験で見つかった幅の誤り**: View の lo・hi を `Int#(41)` にしていた。NO_BOUND = 2⁴⁰ が入らず、hi が −2⁴⁰ に回り込んで全件が通過になった。`Int#(42)` に直した。宣言した幅は、境界の値まで含めて試験で確かめる必要がある。
-  - **照合**: Verilator で、Python で書いた Rust と同じ意味の参照と比べた。8 通りのシード、各 16 区間（1・2・63・64・65・127・128・200・1000・4096 件と乱数の長さ）、View は乱数で `inv_var = 0` と NO_BOUND を含む。ホストが投入を休む場合と休まない場合で、約 11 万件の判定と M（n、S、SS、min、max、HIST）が **すべて一致した**。
-  - **クロック数は件数に線形**: 64 件のフレームごとに約 76 クロック（64 + `rst` 1 + ρ の遅延 9 + 足し込みの後始末）。1,000 件で 1,281、4,096 件で 4,929（1 件あたり約 1.2）。
-  - **記憶素子**（yosys 0.67 の `synth_ecp5 -noflatten`、モジュールごと）:
+- **Issue**: The ρ kernel of F-1's zscreen (`rho/zscreen.rho`) has a CPU-oriented shape that processes a segment of 4096 rows in one pass. Putting it in a circuit as is does not give the shape of a BSS.
+- **Measurement 1: Putting the current kernel in a circuit as is** (rhoc 1.7.0, `--emit-sv --fixed 64.16`, yosys 0.67 `synth_ecp5`, Verilator 5.050).
+  - The circuit's only output port is OUTPUT (PASS), and **M (N, the limb sums, the extrema, HIST) has no exit**. On synthesis the whole M computation disappears and only the PASS path remains (32 EBR, 886 FF, 306 LUT4, 4 MULT18X18D).
+  - To re-read values for broadcasting, rhoc builds 5 replay memories that capture the whole segment (274,432 cells in total, 17,152 kbit at 64 bits). BIN has 4096 × 32 = 131,072 cells.
+  - PASS was correct on all 4096 rows and took 8,198 clocks (about 2 clocks / element).
+  - **What the storage elements hold is the segment (a quantity proportional to D), not R.** At one cell per clock, running all the way through HIST takes 131,072 clocks per segment (about 32 clocks / element).
+- **Measurement 2: Prototyped in the shape of a walk (`⍀`) that carries M from item to item** (not production code; written in a scratchpad. It carries M's 8 scalars and HIST[32]. To make every field of M affect the output, OUTPUT = HIST + W × (sum of the scalars), with W a run-time input).
+  - **The output matched an exact rational reference at all of the item counts 64, 256, and 1024** (W = 0 and 1). PASS is not output.
+  - **The clock count is exactly linear in the item count**: 64 → 4,616, 256 → 18,248, 1024 → 72,776. All 3 points lie on 71·n + 72. Each item takes 71 clocks. We take this to be because the rounds run one item at a time in order, and within a round the 32 cells of HIST stream at one cell per clock (conjecture).
+  - **The storage element count does not match R.** FF is 10,033–10,045 bits (nearly independent of n; only the counter widths grow), about 3.9 times the carried M (40 cells × 64 bits = 2,560 bits = 320 B, the same as zscreen's |M|). Reading the generated SV, the carried space has two planes, one read and one written, and the post-walk value is held separately. In addition there are 320 distributed RAMs (TRELLIS_DPR16X4) and 73 multipliers (MULT18X18D).
+  - **There is a memory that captures the entire scanned input** (`wm0_src [0:n-1] // FXS, captured`). EBR is 2 at n = 64 and 256, and rises to 4 at 1024 (1024 × 64 bits = 4 × 16 Kbit). The circuit's input has only `in_valid` and no `ready` on the receiving side, and it assumes one input arrives per clock even while each item takes 71 clocks, so it ends up buffering everything (conjecture). **As is, the storage elements are proportional to D.**
+- **Bit width**: What was tried is 64.16 (48-bit integer part, sign included). zscreen's verdict compares the integer FX (|FX| ≤ 2³¹) with the bounds lo, hi (at most `NO_BOUND` = 2⁴⁰), so the integer part needs at least 42 bits including sign. The sums in M over a 4096-row segment have QLL ≤ 4096 · (2¹⁶ − 1)² < 2⁴⁴, so they need at least 46 bits including sign. **At 32.16, FX and HI overflowed and every item passed. Of 4096 items, 1,243 verdicts changed.** The fraction bits do not affect the verdict, only the record (HIST). In the prototype, 16 fraction bits gave an exact HIST match, but the test data's mean (0.5) and inverse variance (1/8) were values exactly representable in binary. General values need OPEN-5's numbers (mean 32 bits, variance and its inverse 24 bits).
+- **A ρ circuit has only one width W.F**, and widths cannot be declared per space. Since 16-bit limbs are multiplied in 64-bit cells, the multipliers are several 18×18 ones chained together (73 for 5 products). OPEN-5's "the workload declares the bit widths" cannot be written per space in the current ρ circuit.
+- **Undecided.** The material is as follows.
+  - (1) Write it in ρ in the walk shape. For the storage elements to approach R, the input needs a `ready` so the capture memory can go, and the duplication between the carried space's two planes and the post-walk value needs reducing. Both are matters on the ρ circuit's side.
+  - (2) Do not use ρ's walk circuit; write M's lane in Bluespec. ρ becomes the golden model ("if it falls short" in [bpu.md](bpu.md) chapter 7).
+  - (3) Keep the current segment kernel shape, and explicitly place the segment outside R as the lane's input buffer. This does not meet F-3's completion criterion of showing BSS's "state is bounded by R" in a circuit.
+  - Before deciding, verify whether the 2 points in (1) are likely to be added on the ρ side.
+- **The ρ side's answer (2026-12-10)**: The circuit facts above were confirmed in ρ's code (`src/codegen/sv.rs`). The output ports are only OUTPUT and `out_valid`, and the input has only `valid`, no `ready`. A walk captures the entire scanned input into `wm{k}_src`, holds the carried state in two planes `_a` / `_b`, and holds the post-walk value `wx` separately.
+- **Direction (2026-12-10): what ρ lacks, Bluespec fills in, without changing ρ.** The consideration of (1)–(3) above rested on the premise of having the ρ side fix everything lacking. That was a mistake: the original division of roles ([bpu.md](bpu.md) chapter 7) is "Bluespec takes on the control that ρ does not produce". Backpressure and the number of exits are matters of the circuit's ports and control, not of the ρ language. A walk circuit capturing its whole input is also natural behavior for a language over fixed-shape arrays. The 3 requests we were about to make to ρ (an input `ready`, multiple output ports, per-space widths) were withdrawn. ρ is used as is, at 1.7.0.
+  - **ρ takes on**: the computations closed per element (the comparison in `decide`, the limb split and products in `contribute`, the choice of bin in `record`). It does not hold M.
+  - **Bluespec takes on**: the input FIFO and backpressure, View and epochs, invoking the ρ circuits and `rst`, receiving the outputs and adding them into M's registers (merge), the per-field bit widths of M, and the output.
+  - **Backpressure**: received with a Bluespec FIFO. M is held in Bluespec registers in a single plane, so there is neither buffering of the input nor two planes of state.
+  - **One exit**: split the ρ program per output and run them side by side on the same input.
+  - **Width**: M's registers are declared per field in Bluespec. Each ρ program can be put in a circuit with its own W.F.
+- **Added the scale k to Rust's `view`** (2026-12-11). Unless the Rust core computes the same k as the circuit, there is nothing to differential-test against. `view` moves 1/var by factors of 4 or 1/4 until it is in [1, 4) (|k| ≤ 31, each step exact), and the record computes (d·2⁻ᵏ)²·(1/var·4ᵏ) after clamping d to ±8·2ᵏ. 2ᵏ is assembled from the exponent bits, so no tier C is added to the per-element path (the INV-6 check passes). Multiplying by a power of 2 does not move rounding, so z² is bit for bit the same as the earlier d²/var, and clamped items go into the top bin either way.
+  - **What was verified**: the CLI output (the verdicts) is unchanged byte for byte on 6 datasets (8 million items of synthetic data, and ones with large variance, small variance, very small variance, nearly constant values, and a step) and on 2 lanes, rust and rho. zscreen's `finalize` outputs nothing, so the record is not visible from the CLI. So the test `record_scale_moves_no_bin` verifies, over 300,000 cases with variance 2⁻⁹⁰ to 2⁶⁰ and means and items drawn from the whole value range, that the bin of `record` with k is the same as the bin of the earlier formula. A mutation that shifts the factor by one step and a mutation that narrows the clamp to ±2·2ᵏ are both caught by this test.
+  - Software R goes 376 → 384 B (View 32 → 40 B). Hardware R is unchanged (the circuit's View already held k).
+- **Conventions of ρ circuits** (what BPU follows when it uses ρ circuits; 2026-12-10 to 11):
+  - **One line of an expression (one flow) becomes one stage of the circuit.** Writing two heavy operations (such as 64-bit products) in one line puts them in one stage, and that sets the frequency. Just splitting the two products in zscreen's record into one per line took the whole lane from 26.1 → 49.3 MHz (Measurement 7). Write one heavy operation per line. In exchange, latency and stage registers grow. `--fuse` goes the other way: fewer stages, at the cost of a longer path per stage.
+  - **There is no backpressure. The output cannot be stopped.** The receiver provides enough depth to accept all outputs before streaming. The depth is set by the latency difference (the item on receiving-port depth below).
+  - **Do not break the input in the middle of a frame** (the note from the ρ side below).
+  - **`rst` per frame.** After processing one frame, the circuit accepts no further input.
+  - **Making a run-time scalar an input captures the whole frame for broadcasting.** View streams the same value on every row, and constants are written as numbers in the source.
+  - **One width for the whole circuit (W.F, up to 64 bits).** Chosen per program (OPEN-5).
+- **Note from the ρ side (2026-12-10)**:
+  - **Do not break the input within a frame.** A ρ circuit aligns the source flows by clock count. Meanwhile, each stage's delay line advances only when a valid cell arrives. If `in_valid` breaks in the middle of a frame, values may misalign where stages that read neighbors are combined with stages that do not (the ρ side's guess, not verified). Bluespec streams a frame's cells on consecutive clocks. Inputs with breaks are also checked in Verilator.
+  - **Stream a segment together as one frame.** Making each item one frame costs a `rst` and 5 clocks of latency every time, around 7 clocks per item. For computations closed per element, streaming a segment's items together as one frame gives one result per clock.
+  - **(Found on the BPU side) Passing a run-time scalar as a frame input builds a replay memory that captures the whole frame for broadcasting** (the 4096 cells of the PASS stage in Measurement 1, 8,198 clocks). For View values, Bluespec streams the same value on every row (making it an input of shape [B, 1]). Constants (such as the bin boundaries) are written as numbers in the ρ source. Either way, broadcasting is expected not to occur (to be verified by the check).
+- **Measurement 3: An M lane combining ρ and Bluespec** (2026-12-10. `hw/`. Same role as the software's `RustLanes::segment`: it takes View, streams the segment's items, and returns M's partial sums and the verdicts. Epochs and Q still remain in Rust).
+  - **ρ** (`hw/rho/*.rho`): the per-item computation was split into 7 programs, one per output: decide (PASS), contribute (the upper and lower limbs, and their 3 products), record (the bin number). All use frames of shape [64, 1]; View streams the same value on every row, and the bin boundaries are written as constants. Not a single replay memory is built. The widths are 64.16 for decide and contribute and 64.28 for record.
+  - **Bluespec** (`hw/bsv/ZScreenLane.bsv`): the input FIFO and backpressure, streaming on consecutive clocks once 64 items have gathered, `rst` per frame, padding rows at the end of a segment (their outputs discarded), receiving the ρ outputs, adding into M's registers, and the verdict exit. Since ρ circuits have no backpressure, the next frame starts only when the verdict exit has room for 64 items.
+  - **The ρ side's note actually happened.** Breaking `in_valid` in the middle of a frame shifts qhl, qll, and bin on 631–927 of 3,200 items (pass and limb do not shift). It occurs at stages that combine intermediate values with the original input. Bluespec streams without breaks.
+  - **64.16 is not enough width for record.** On 12,800 items, 505 disagreed with Rust's f64, up to 31 bins apart (with large variance, 1/var collapses to 0). 36 at 64.24, 0 at 64.28 and 64.30. rhoc's circuits handle only up to 64 bits (80.32 and above are refused).
+  - **Even at 64.28, very large variance gives disagreements.** 1/var = 6.9×10⁻⁷ becomes 185 with 28 fraction bits, off by 0.3%, and 2 items went into the adjacent bin. Conversely, with very small variance, 1/var = 10¹² does not fit in a 64.28 cell (found by the edge-value test; below).
+  - **Align the scale with View.** View chooses a signed k (|k| ≤ 31) to normalize 1/var·4ᵏ into [1, 4), and record computes (d·2⁻ᵏ)² · (1/var)·4ᵏ. It is the same z², and significant digits are kept regardless of how large or small 1/var is. So that d·2⁻ᵏ does not overflow, the ρ program first clamps d to ±8·2ᵏ. A clamped item's z² is 64 or more, above the top bin's boundary (31/4)² ≈ 60. The true z² goes into the same bin, so the bin stays exact. k takes 6 bits in View, and Bluespec builds the clamp and the factor from k with combinational logic (adding no state). View's division and the choice of scale happen once per epoch, and the design that allows tier C in `view` ([bpu.md](bpu.md) 3.2) applies directly.
+  - **A width error found by testing**: View's lo and hi were `Int#(41)`. NO_BOUND = 2⁴⁰ did not fit, hi wrapped around to −2⁴⁰, and every item passed. Fixed to `Int#(42)`. Declared widths need to be verified by tests that include the edge values.
+  - **Check**: in Verilator, against a reference written in Python with the same meaning as Rust. 8 seeds, 16 segments each (1, 2, 63, 64, 65, 127, 128, 200, 1000, 4096 items and random lengths), View random, including `inv_var = 0` and NO_BOUND. With the host pausing its feeding and not pausing, about 110,000 verdicts and M (n, S, SS, min, max, HIST) **all matched**.
+  - **The clock count is linear in the item count**: about 76 clocks per 64-item frame (64 + `rst` 1 + ρ latency 9 + cleanup after the adding). 1,281 for 1,000 items, 4,929 for 4,096 items (about 1.2 per item).
+  - **Storage elements** (yosys 0.67 `synth_ecp5 -noflatten`, per module):
 
-    | 部分 | 記憶素子 | 流す件数との関係 |
+    | Part | Storage elements | Relation to the number of items streamed |
     |---|---|---|
-    | Bluespec のレーン本体 | **FF 1,334 ビット = M 1,025 + View 218 + 制御 91** | 宣言した幅の合計と一致。件数によらない |
-    | ρ の回路 7 つのパイプライン | FF 4,204 ビット | 遅延 × セル幅で決まり、件数によらない。フレームごとに `rst` で空になり、項目をまたぐ状態を持たない |
-    | 入力の FIFO（64 件） | EBR 3 個、FF 210 | フレームの大きさで決まる |
-    | ρ の出力を受ける FIFO ほか | 分散 RAM（TRELLIS_DPR16X4）117 個 | 遅延の差で決まる |
+    | The Bluespec lane body | **FF 1,334 bits = M 1,025 + View 218 + control 91** | Matches the sum of the declared widths. Independent of the item count |
+    | Pipelines of the 7 ρ circuits | FF 4,204 bits | Set by latency × cell width, independent of the item count. Emptied by `rst` every frame; hold no state across items |
+    | Input FIFO (64 items) | 3 EBR, 210 FF | Set by the frame size |
+    | FIFOs receiving the ρ outputs, etc. | 117 distributed RAMs (TRELLIS_DPR16X4) | Set by the latency difference |
 
-    平坦化して合成すると FF 4,752、LUT4 4,282、MULT18X18D 54、DP16KD 3、TRELLIS_DPR16X4 75（モジュールをまたいだ最適化で、ρ の回路の使われない上位ビットが消える）。ECP5-85k に対して FF 5%、組み合わせ論理 11%、乗算器 34%。配置配線は、M の 1,025 ビットをそのままポートに出しているため入出力が 1,352 本になり、ピン数（365）を超えて止まった。周波数を見るには、M を少しずつ読み出す包みが要る。
-  - **R との関係**: 状態として持つもの（M と View）は、宣言した幅の合計とビット単位で一致した。ただし Rust の型の大きさで数えた R（zscreen は 376 B = 3,008 ビット、k を加えた後は 384 B。i128 や u64 の配列で余裕を取っている）とは一致しない。ハードウェアの R は、M と View のフィールドごとに宣言した幅の合計（1,243 ビット）である。それ以外の記憶素子は、パイプラインとバッファの固定量で、流す件数に比例しない。
-- **実測 4: 経路の記憶素子は件数によらない**（2026-12-10）。
-  - **同じ回路に流す件数を変えた。** 1,000・1 万・10 万・100 万件の区間を流し、レーンが一度に抱えた項目数（投入した件数 − 出た判定の件数）の最大を記録した。**4 つとも 74 件**で変わらない。クロック数は 1,281・11,997・118,853・1,187,565（1 件あたり約 1.19）。100 万件の区間を含め、判定と M はすべて Rust と一致した。
-  - **フレームの行数を変えて合成した**（`ROWS=32|64|128 hw/build.sh` と `hw/synth.sh`、平坦化しない）:
+    Synthesized flattened: FF 4,752, LUT4 4,282, MULT18X18D 54, DP16KD 3, TRELLIS_DPR16X4 75 (cross-module optimization removes the unused upper bits of the ρ circuits). Against the ECP5-85k: FF 5%, combinational logic 11%, multipliers 34%. Place and route stopped: M's 1,025 bits are exposed directly on ports, so there are 1,352 I/Os, exceeding the pin count (365). To see the frequency, a wrapper that reads M out a little at a time is needed.
+  - **Relation to R**: what is held as state (M and View) matched the sum of the declared widths bit for bit. However, it does not match R counted by the sizes of the Rust types (376 B = 3,008 bits for zscreen, 384 B after adding k; margin is taken with i128 and u64 arrays). Hardware R is the sum of the widths declared per field of M and View (1,243 bits). The other storage elements are fixed amounts for pipelines and buffers, not proportional to the number of items streamed.
+- **Measurement 4: The path's storage elements are independent of the item count** (2026-12-10).
+  - **Varied the number of items streamed through the same circuit.** Streamed segments of 1,000, 10,000, 100,000, and 1,000,000 items, and recorded the maximum number of items the lane held at once (items fed − verdicts out). **All 4 were 74 items**, unchanged. Clock counts were 1,281, 11,997, 118,853, 1,187,565 (about 1.19 per item). Including the 1-million-item segment, the verdicts and M all matched Rust.
+  - **Synthesized with different frame row counts** (`ROWS=32|64|128 hw/build.sh` and `hw/synth.sh`, not flattened):
 
-    | 行数 | レーン本体の FF | ρ の回路 7 つの FF | 入力の FIFO |
+    | Rows | Lane body FF | FF of the 7 ρ circuits | Input FIFO |
     |---|---|---|---|
-    | 32 | 1,328 = M 1,025 + View 218 + 制御 85 | 4,113 | 分散 RAM 50、FF 115 |
-    | 64 | 1,331 = 同 + 制御 88 | 4,204 | EBR 3、FF 210 |
-    | 128 | 1,334 = 同 + 制御 91 | 4,295 | EBR 3、FF 212 |
+    | 32 | 1,328 = M 1,025 + View 218 + control 85 | 4,113 | distributed RAM 50, FF 115 |
+    | 64 | 1,331 = same + control 88 | 4,204 | EBR 3, FF 210 |
+    | 128 | 1,334 = same + control 91 | 4,295 | EBR 3, FF 212 |
 
-    （record を符号つきの尺度に変える前の測定。変えた後の 64 行は、レーン本体 1,331、record の回路が FF 1,743・乗算器 45 になった。）レーン本体の差は行を数えるカウンタ 3 本の幅（log₂ 行数 + 1）だけで、どの行数でも宣言どおり。ρ の回路はフレーム内のカウンタの分だけ、行数が倍になるごとに 1 つあたり約 9 FF 増える。入力の FIFO は行数で決まる。**流す件数はどの数にも現れない。**
-- **実測 5: 宣言した幅を境界値で試した**（2026-12-10、`hw/tb/check_lane.py ... edge`。35 区間、約 1,470 万件）。
-  - **和の幅は端まで足りている。** 2²¹ 件（区間の最大）をすべて端の値にした区間を 7 つ流した。fx = 2³¹、−2³¹、−2³¹ + 65535（上の limb が −2¹⁵ で下の limb が 2¹⁶ − 1）、2³¹ − 1、65535、−1、0。n・S・SS・min・max・HIST はすべて一致した。
-  - **lo・hi の端**: (−NO_BOUND, NO_BOUND)、逆向き、±2³¹、lo = hi = 2³¹ − 1、lo = hi = 0。判定はすべて一致した。
-  - **平均が値域の端**（±32767.99）: 一致した。
-  - **分散が非常に小さい場合**（var = 10⁻⁶・10⁻⁹・10⁻¹²）: 符号つきの k にする前は、10⁻⁶ と 10⁻⁹ でヒストグラムが食い違い、10⁻¹² では 1/var がセルに入らなかった。符号つきの k にした後、10⁻⁹ と 10⁻¹² は一致した。
-  - **残った 1 件は、ビンの境界にちょうど乗る項目**である。var = 10⁻⁶ で d = 0.001 のとき、Rust の z² は 1.0 で、ビン 4 の境界にちょうど乗る。回路は x を小数部 28 ビットで持つので、0.000999998 になり、ビン 3 に入る。幅のあふれではなく、x の小数部 28 ビットという精度の限界である。σ に比べて 2⁻²⁸ 程度の範囲でビンの境界に乗る項目だけが動く。記録の精度をどこまで求めるかは後段が決める（[bpu.md](bpu.md) 10 章）。
-- **実測 6: 32 ビットの口で包んで配置配線した**（2026-12-11。`hw/bsv/ZScreenLaneTop.bsv`、`hw/pnr.sh`。nextpnr 0.10、ECP5-85k、CABGA381、ピンは制約しない）。
-  - レーンそのままでは、M の 1,025 ビットをポートに出すので入出力が 1,352 本になり、ピン（365）を超えて配置できなかった。包みは操作ごとにメソッドを分けた。View と項目を 32 ビットずつ書き、M を 32 ビットずつ読み、判定を 1 つずつ取り出す。入出力は 155 本になった。包みの組み立て用レジスタ（View 1 つ分、項目 1 つ分）は経路に数える。照合（`TOP=1 hw/tb/sim.sh`）は、レーン単体と同じ参照ですべて一致した。
-  - **使用率**: 入出力 42%、EBR 1%、乗算器 44%、FF 6%、組み合わせ論理 12%。
-  - **周波数は 26.1 MHz**（目標 50 MHz に届かない）。いちばん遅い経路は、ρ の record の回路の中の 64 ビットの積 2 つ（DS × DS と × INVVAR）が 1 段に入ったところだった。ρ の回路は 64 ビットの積を 1 段で組む（18×18 の乗算器を並べ、加算器の連鎖でつなぐ）。Bluespec の側は遅い経路に入らなかった。
-  - **積 1 つの速さはセルの幅で決まる**。contribute の積（qll）を単独で配置配線すると、64.16 で 59.1 MHz（乗算器 13）、40.0 で 73.8 MHz（6）、34.0 で 89.9 MHz（3）。
-- **ρ の回路の受け口の深さは、遅延の差で決まる。** ρ の回路には背圧がないので、受け口の FIFO が満ちると出力が失われる。record の遅延が 15 クロックになったとき、いちばん速い回路（5 クロック）との差 10 が受け口の深さ 8 を超え、出力が失われて足し込みが止まった（照合が終わらなかった）。`hw/build.sh` は rhoc が報告する遅延を読み、受け口の深さ OUTQ（遅延の差 + 4 以上の 2 の冪）と、出力が戻るまでに流す行の数 INFLIGHT（最大の遅延 + 4 以上の 2 の冪）を Bluespec に渡す。受け口が満ちたまま出力が来たら、シミュレーションはその場で止まる（OUTQ を 8 に固定する変異で、止まることを確かめた）。
-- **実測 7: record の積を 1 行に 1 つにした**（2026-12-11）。ρ の回路では flow 1 つが 1 段になる。record の 2 行（切り詰めと倍率、二乗と × INVVAR）を 4 行に分けた。遅延は 11 → 15 クロック、record の回路の FF は 1,743 → 2,456 になった（実測 4 の表の 64 行のレーン本体は変わらない）。照合は、乱数のシード 5 通り（包みを通したもの、ホストが休むものを含む）と境界値の試験で、分ける前と同じ結果（境界値の試験では、ビンの境界に乗る既知の 1 件だけが動く）。**周波数は 26.1 → 49.3 MHz**（同じ配置配線の条件）。いちばん遅い経路は、64 ビットの積 1 つ（DS × DS）になった。これより速くするには、プログラムごとの幅を狭く宣言するか（上の qll の表）、ρ の回路が積を複数の段に分けることが要る。後者は ρ の回路の側の話である。
-- **実測 8: プログラムごとの幅を狭め、重い演算を 1 行に 1 つにした**（2026-12-11。同じ ECP5-85k、nextpnr の目標 50 MHz）。
-  - **contribute を 34.0、decide を 42.0 にした**（OPEN-5 の「幅はワークロードが宣言する」を、回路の速さのために使った）。limb の積は符号を含めて 34 ビット、判定の比較は NO_BOUND = 2⁴⁰ まで 42 ビットで足りる。
-  - **ρ の回路の剰余に不具合を見つけた。** 最初は下の limb を剰余（`65536 | FX`）で書いた。小数部 0 ビットのセルでは、回路の剰余は ⌊b/a⌋ を「0 の方向に切り捨てる割り算」の後に切り下げるので、切り下げが効かず、負の FX で剰余が負になる（−196615 の剰余が 65529 ではなく −7）。H·2¹⁶ + L = FX は分け方によらず成り立つので、SS・min・max は正しいままで、上下の limb の和（S）だけがずれた。下の limb を 16 ビットに切り詰めていたため、limb 単体の照合でも見えなかった。小数部が F ビットでも、商の小数部が 2⁻ᶠ より小さい負の数では同じことが起きる見込み（未確認）。f64 のカーネルは正しい。**ρ 側に伝える。** BPU は剰余を使わず、0 の方向への切り捨て（`FX / 65536.0`、回路の仕様として明示されている動作）で H を出し、L = FX − H·2¹⁶ とした。L は符号つき（|L| < 2¹⁶）になり、M の下の limb の和は `Int#(38)` になった（M は 1,025 → 1,026 ビット）。
-  - **record を 2 つのプログラムに分けた。** 前半（64.28）は x − mean と切り詰めだけで、積を持たない。Bluespec が 2⁻ᵏ の算術シフトで後半へ流す（64.28 で × 2⁻ᵏ した値と同じビット）。後半（40.28）は |DS| ≤ 8 の二乗と × 1/var·4ᵏ とビンで、40 ビットの積になる。後半への流し込みはフレームの途中で途切れないことをシミュレーションで見張る。1/var·4ᵏ が 40.28 に入らない View（分散が約 5×10⁻²⁰ より小さい）を受けたら、シミュレーションは止まる。これは回路の定義域の外。
-  - **重い演算は 1 行に 1 つ**（約束事）。切り詰めの 1 行（64 ビットの符号反転と比較 2 回）を 3 行に分けた。
-  - **周波数**: 49.3 MHz（前の版）→ 51.6 MHz（幅を狭め record を分けた後。いちばん遅い経路が積から切り詰めの 1 行に移った）→ **62.3 MHz**（切り詰めを分けた後。いちばん遅い経路は後半の 40 ビットの積）。乗算器は 69 → 22（44% → 14%）、組み合わせ論理は 13% → 10%。
-  - **記憶素子**（64 行、平坦化しない）: レーン本体の FF は 1,332 = M 1,026 + View 218 + 制御 88 で、宣言どおり。ρ の回路の FF は、判定 321、limb 188・404、積 301・557・501、record の前半 1,440・後半 587。
-  - **照合**: 乱数のシード 4 通り（ホストが休む場合、32 ビットの口を通す場合を含む）はすべて一致。境界値の試験（35 区間、約 1,470 万件）は、ビンの境界にちょうど乗る既知の 1 件を除いて一致。前の版と同じ結果。
-- **実測 9: zscreen の Q を固定小数点にしたときの記録**（2026-12-11、`cargo run --release --example qfixed -- FILE... --frac ...`）。回路で使う予定の更新を Rust で写し、各項目のビンを f64 の Q と比べた。更新は、mean += d ≫ 6、t = var + (d² ≫ 6)、var = t − (t ≫ 6)。x は record が受け取るのと同じ小数部 28 ビットで入れ、View の平均は小数部 28 ビットで読み、1/var は固定小数点の分散から Rust の `view` と同じく 4ᵏ で正規化した。f64 の側は、本番のエンジンのヒストグラムと件数まで一致することを先に確かめる。ずれた項目の数:
+    (Measured before record was changed to the signed scale. After the change, at 64 rows, the lane body is 1,331 and the record circuit has FF 1,743 and 45 multipliers.) The lane body differs only by the width of 3 row counters (log₂ rows + 1), as declared at every row count. Each ρ circuit grows by about 9 FF per doubling of the rows, for its in-frame counter. The input FIFO is set by the row count. **The number of items streamed appears in none of these numbers.**
+- **Measurement 5: Tried the declared widths at edge values** (2026-12-10, `hw/tb/check_lane.py ... edge`. 35 segments, about 14.7 million items).
+  - **The sum widths suffice up to the edge.** Streamed 7 segments of 2²¹ items (the segment maximum), every item at an edge value: fx = 2³¹, −2³¹, −2³¹ + 65535 (upper limb −2¹⁵ and lower limb 2¹⁶ − 1), 2³¹ − 1, 65535, −1, 0. n, S, SS, min, max, HIST all matched.
+  - **Edges of lo and hi**: (−NO_BOUND, NO_BOUND), reversed, ±2³¹, lo = hi = 2³¹ − 1, lo = hi = 0. The verdicts all matched.
+  - **Mean at the edge of the value range** (±32767.99): matched.
+  - **Very small variance** (var = 10⁻⁶, 10⁻⁹, 10⁻¹²): before the signed k, the histogram disagreed at 10⁻⁶ and 10⁻⁹, and at 10⁻¹² 1/var did not fit in the cell. After the signed k, 10⁻⁹ and 10⁻¹² matched.
+  - **The 1 remaining item lies exactly on a bin boundary.** At var = 10⁻⁶ and d = 0.001, Rust's z² is 1.0, exactly on bin 4's boundary. The circuit holds x with 28 fraction bits, so it becomes 0.000999998 and goes into bin 3. This is not a width overflow but the precision limit of x's 28 fraction bits. Only items that land on a bin boundary within a range of about 2⁻²⁸ relative to σ move. How much precision to demand of the record is for downstream to decide ([bpu.md](bpu.md) chapter 10).
+- **Measurement 6: Wrapped in a 32-bit port and placed and routed** (2026-12-11. `hw/bsv/ZScreenLaneTop.bsv`, `hw/pnr.sh`. nextpnr 0.10, ECP5-85k, CABGA381, pins unconstrained).
+  - The bare lane exposes M's 1,025 bits on ports, so the I/O came to 1,352, exceeding the pins (365), and it could not be placed. The wrapper has a separate method per operation: write View and items 32 bits at a time, read M 32 bits at a time, take the verdicts out one at a time. The I/O came to 155. The wrapper's assembly registers (one View's worth, one item's worth) count toward the path. The check (`TOP=1 hw/tb/sim.sh`) all matched against the same reference as the lane alone.
+  - **Utilization**: I/O 42%, EBR 1%, multipliers 44%, FF 6%, combinational logic 12%.
+  - **The frequency is 26.1 MHz** (short of the 50 MHz target). The slowest path was where two 64-bit products (DS × DS and × INVVAR) in ρ's record circuit fell into one stage. ρ circuits build a 64-bit product in one stage (18×18 multipliers side by side, joined by an adder chain). The Bluespec side was not on the slow path.
+  - **The speed of one product is set by the cell width.** Placing and routing contribute's product (qll) alone: 59.1 MHz at 64.16 (13 multipliers), 73.8 MHz at 40.0 (6), 89.9 MHz at 34.0 (3).
+- **The depth of a ρ circuit's receiving port is set by the latency difference.** ρ circuits have no backpressure, so when the receiving FIFO fills, output is lost. When record's latency became 15 clocks, the difference of 10 from the fastest circuit (5 clocks) exceeded the receiving depth of 8, output was lost, and the adding stopped (the check did not finish). `hw/build.sh` reads the latencies rhoc reports and passes Bluespec the receiving depth OUTQ (a power of 2 ≥ latency difference + 4) and INFLIGHT, the number of rows streamed before outputs come back (a power of 2 ≥ maximum latency + 4). If output arrives while the receiving port is full, the simulation stops on the spot (verified to stop with a mutation that fixes OUTQ at 8).
+- **Measurement 7: One record product per line** (2026-12-11). In ρ circuits one flow becomes one stage. record's 2 lines (clamp and factor; square and × INVVAR) were split into 4. Latency went 11 → 15 clocks and the record circuit's FF 1,743 → 2,456 (the 64-row lane body in Measurement 4's table is unchanged). The check, on 5 random seeds (including through the wrapper and with the host pausing) and the edge-value test, gave the same results as before the split (in the edge-value test, only the known 1 item on a bin boundary moves). **Frequency 26.1 → 49.3 MHz** (same place-and-route conditions). The slowest path became a single 64-bit product (DS × DS). Going faster needs either declaring narrower per-program widths (the qll table above) or the ρ circuit splitting products over several stages. The latter is a matter on the ρ circuit's side.
+- **Measurement 8: Narrowed the per-program widths and put one heavy operation per line** (2026-12-11. Same ECP5-85k, nextpnr target 50 MHz).
+  - **Made contribute 34.0 and decide 42.0** (used OPEN-5's "the workload declares the widths" for circuit speed). The limb products fit in 34 bits including sign, and the verdict comparison fits in 42 bits up to NO_BOUND = 2⁴⁰.
+  - **Found a bug in the ρ circuits' remainder.** At first the lower limb was written with a remainder (`65536 | FX`). In cells with 0 fraction bits, the circuit's remainder floors ⌊b/a⌋ after a "division truncating toward 0", so the floor has no effect, and the remainder is negative for negative FX (the remainder of −196615 is −7, not 65529). Since H·2¹⁶ + L = FX holds however it is split, SS, min, max stayed correct and only the sums of the upper and lower limbs (S) shifted. Because the lower limb was truncated to 16 bits, it was not visible even in a check of the limbs alone. With F fraction bits too, the same is expected for negative numbers whose quotient has a fractional part smaller than 2⁻ᶠ (not verified). The f64 kernel is correct. **To be reported to the ρ side.** BPU does not use the remainder: it gets H by truncation toward 0 (`FX / 65536.0`, a behavior stated explicitly in the circuit's spec) and sets L = FX − H·2¹⁶. L becomes signed (|L| < 2¹⁶), and the sum of M's lower limbs became `Int#(38)` (M 1,025 → 1,026 bits).
+  - **Split record into 2 programs.** The first half (64.28) is only x − mean and the clamp, with no products. Bluespec passes it to the second half with an arithmetic shift by 2⁻ᵏ (the same bits as × 2⁻ᵏ at 64.28). The second half (40.28) is the square of |DS| ≤ 8, × 1/var·4ᵏ, and the bin, making 40-bit products. The simulation watches that the feed into the second half does not break in the middle of a frame. If it receives a View whose 1/var·4ᵏ does not fit in 40.28 (variance smaller than about 5×10⁻²⁰), the simulation stops. This is outside the circuit's domain.
+  - **One heavy operation per line** (convention). Split the one clamp line (a 64-bit negation and 2 comparisons) into 3 lines.
+  - **Frequency**: 49.3 MHz (previous version) → 51.6 MHz (after narrowing the widths and splitting record; the slowest path moved from a product to the clamp line) → **62.3 MHz** (after splitting the clamp; the slowest path is the second half's 40-bit product). Multipliers 69 → 22 (44% → 14%), combinational logic 13% → 10%.
+  - **Storage elements** (64 rows, not flattened): the lane body's FF is 1,332 = M 1,026 + View 218 + control 88, as declared. FF of the ρ circuits: verdict 321, limbs 188 and 404, products 301, 557, 501, record first half 1,440 and second half 587.
+  - **Check**: 4 random seeds (including the host pausing and going through the 32-bit port) all matched. The edge-value test (35 segments, about 14.7 million items) matched except for the known 1 item exactly on a bin boundary. The same results as the previous version.
+- **Measurement 9: zscreen's record when Q is fixed point** (2026-12-11, `cargo run --release --example qfixed -- FILE... --frac ...`). Mirrored in Rust the update planned for the circuit, and compared each item's bin with that from the f64 Q. The update is mean += d ≫ 6, t = var + (d² ≫ 6), var = t − (t ≫ 6). x is entered with 28 fraction bits, the same as record receives; View's mean is read with 28 fraction bits; and 1/var is normalized by 4ᵏ from the fixed-point variance, as in Rust's `view`. The f64 side is first checked to match the production engine down to the histogram and the counts. Number of items that shifted:
 
-    | データ | 件数 | .16 | .20 | .24 | .28 | .32 | .36 | .40 | .44 |
+    | Data | Items | .16 | .20 | .24 | .28 | .32 | .36 | .40 | .44 |
     |---|---|---|---|---|---|---|---|---|---|
-    | σ ≈ 1 | 800 万 | 13,624 | 836 | 37 | 1 | 1 | 0 | 0 | 0 |
-    | σ ≈ 3000 | 200 万 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-    | σ が 0.01 と 100 の段差 | 200 万 | 727,803 | 232,924 | 2,440 | 100 | 7 | 0 | 0 | 0 |
-    | σ ≈ 10⁻⁴（宣言の外） | 200 万 | 1,999,998 | 1,474,843 | 1,459,807 | 1,436,449 | 705,677 | 13,784 | 403 | 115 |
+    | σ ≈ 1 | 8 million | 13,624 | 836 | 37 | 1 | 1 | 0 | 0 | 0 |
+    | σ ≈ 3000 | 2 million | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+    | A step of σ between 0.01 and 100 | 2 million | 727,803 | 232,924 | 2,440 | 100 | 7 | 0 | 0 | 0 |
+    | σ ≈ 10⁻⁴ (outside the declaration) | 2 million | 1,999,998 | 1,474,843 | 1,459,807 | 1,436,449 | 705,677 | 13,784 | 403 | 115 |
 
-  - ずれた項目は、境界ぎわか（σ ≈ 1 の 28 ビットの 1 件は、z² が 1.5624999 と 1.5625002）、分散がほぼ 0 に潰れたもの（σ ≈ 10⁻⁴ の 32 ビットでは、分散 ≈ 10⁻⁹ に対して刻みが 2.3×10⁻¹⁰）。必要な小数部は σ で決まり、約 2·log₂(1/σ) + 24 ビット。
-  - **決定**: zscreen は σ ≥ 2⁻⁸ を宣言し、Q の小数部を 40 ビットにする（[bpu.md](bpu.md) 3.6）。宣言の範囲のデータでは、36 ビット以上でずれは 0 件。分散を仮数と指数で持つ形（ブロック浮動小数点）は、σ が何桁にもわたるデータを 1 台で扱う必要が出たときに検討する。View の k で同じ考え方をすでに使っている。
-- **実測 10: zscreen の Q を Bluespec の回路にした**（2026-12-11、`hw/bsv/ZScreenQ.bsv`）。Q は前の項目の Q を読む漸化式なので、配列のプログラムではなく、レジスタとルールとして Bluespec で書いた。更新は実測 9 と同じで、小数部 40 ビット。
-  - **構成**: 1 クロックのループになるのは平均だけ（引き算、シフト、足し算）。二乗は d だけを読むのでループの外に出し、パイプラインで分散に流す。分散のループは足し算、シフト、引き算。Q はエポックに 1 回、流れている項目がないときに読む。
-  - **幅**: 平均 Int#(57)（17.40）。x を小数部 28 ビットに丸めると 2¹⁵ ちょうどに届くので、符号つき 16 ビットの整数部では足りない。分散 UInt#(71)（31.40）。|x| < 2¹⁵ の入力では分散は 2³⁰ を超えない（値の幅 2¹⁶ の重みつき分散であるため。f64 で、片端に長く置いてから反対の端に跳ぶ入力と、毎回分散が最大になる側を選ぶ入力で確かめると、どちらも 2³⁰ の 0.99999995 倍）。シミュレーションでは、分散が 31.40 に収まらなければ止まる。
-  - **照合**: `qfixed --trace 40` が Rust の写し（`advance_fixed`）から、入力と、最初の 2,000 件の 1 件ごとと各エポック境界での Q を書き出す。回路の Q は、4 つのデータ（σ ≈ 1、σ が 0.01 と 100 の段差、σ = 2⁻⁸、値域の両端に交互に張り付くもの。各 30 万件）の 2,022 か所すべてでビット単位で一致した。毎クロック入れても、ホストがランダムに休んでも同じ。端のデータでは平均が 2¹⁵ ちょうどに届き、分散は 31.40 の 99.995% まで使う。誤りを入れて確かめた: 平均のシフトを 0 方向の除算にする、分散の減衰を 2⁻⁷ にする、二乗のシフトを 1 ずらす、最初の項目で平均を置かない。4 通りとも 4 つのデータすべてで捕まった。
-  - **記憶素子と速さ**（ECP5-85k、単体）: FF 255 個 = Q 129（平均 57、分散 71、seen 1）+ 二乗のパイプライン 126（|d| 58 と二乗 68。有効ビットを含む）。乗算器 16 個、論理 1%。1 クロックに 1 件で、項目数によらない。54.6 MHz。最も遅い経路は 57×57 の二乗を 1 段で組んだところ（18.3 ns）で、平均と分散のループではない。レーン（62.3 MHz）とつなぐと、これが全体の周波数を決める。
-- **実測 11: zscreen の View を Bluespec の回路にした**（2026-12-11、`hw/bsv/ZScreenView.bsv`）。Rust の `view` と同じく、ストリーム全体の M（n、S、SS）と Q から、レーンが読む View（lo、hi、平均、1/var·4ᵏ、k）を作る。
-  - **形**: エポックに 1 回しか動かないので、重い演算は 1 クロックに 1 ビットずつ進む順次の形にした。n·SS と S² はシフトと足し算で 62 クロック、⌊√T⌋ は 1 ビットずつ 64 クロック、⌊(S + r)/n⌋ と ⌈(S − r)/n⌉ は 2 つ並べて 65 クロック。1/var はその横で並行して作る。合わせて 192 クロック。幅の広い乗算器や除算器は作らない（乗算器 0 個）。
-  - **式**: 境界は `exact_bounds` そのもの。平均は Q の平均を小数部 28 ビットへ床のシフトで。1/var は、V を小数部 40 ビットの分散、e を 2ᵉ ≥ V となる最小の偶数として、⌊2^(e+28)/V⌋。2ᵉ/V は [1, 4) に入るので、k = (e − 40)/2 は Rust の `scale` と同じになる。Rust の f64 の 1/var とは最後のビットで違いうるので、写し（`bench/qfixed.rs` の `view_circuit`）を比べる相手にした。
-  - **宣言**: n ≤ EXACT_MAX_N = 1,518,500,249。`exact_bounds` が i128 で正確な範囲で、|S| < 2⁶²、SS < 2⁹³ になる。**その先は受け付けない（決定、2026-12-11、[bpu.md](bpu.md) 3.6）**: 超えた境界で回路の View は `over` を出し、ソフトの View も `over` を持って、どちらもそこで止まる。Rust の f64 の境界は消した。超える境界の n は高々 EXACT_MAX_N + E なので、N、S、SS の幅はそのまま足りる。端のテストに、n = EXACT_MAX_N + 1 と EXACT_MAX_N + E を足した（一致した。上限を 1 ずらす誤りは捕まった）。62 MHz で 1 クロック 1 件なら、約 25 秒で届く数である。
-  - **照合**: `qfixed --trace 40` が、実データの各エポック境界で回路が見る (M, Q) と、そこから作るべき View を書き出す（4 つのデータで各 34 か所）。`qfixed --view-edges` は宣言した幅の端を書き出す（4,231 か所）。n = EXACT_MAX_N で全件が +2³¹、全件が −2³¹、半々（T が 2¹²⁷ 近く）、V が 2 の冪とその ±1、V = 2⁷¹ − 1、平均 ±2⁵⁵、乱数。**4,367 か所すべてでビット単位で一致した。**
-  - **端のテストで見つかった幅の誤り**: V = 2⁷¹ − 1 で e = 72 になるが、2ᵉ を 72 ビットで作っていたので 0 に回り込み、尺度のループが終わらなかった。73 ビットにした（[bpu.md](bpu.md) 3.6 の幅の確認点の 3 回目）。テストベンチは 1,000 クロックで打ち切る。
-  - **誤りを入れて確かめた（7 通り）**: 床除算の補正を外す、T の係数 16 を 8 にする、平方根の試し値の +1 を外す、k の基準を 42 にする、平均のシフトを 1 ずらす、|S| の最上位ビットを落とす、e を 1 ずつ進める。7 通りとも端のテストで捕まった。実データだけでは、床除算の補正（σ = 2⁻⁸ のデータでだけ捕まる）と |S| の最上位ビットの 2 つを見逃した。
-  - **記録への影響**: 回路の 1/var（小数部 28 ビットへの切り捨て）にしても、実測 9 のデータで記録のずれは f64 の 1/var のときと同じだった（小数部 40 ビットで、宣言の範囲は 0 件、σ ≈ 10⁻⁴ は 403 件。`qfixed --circuit-view`）。
-  - **記憶素子と速さ**（ECP5-85k、32 ビットのポートで包んだ単体。`VIEW=1 hw/pnr.sh`）: 宣言したレジスタは 1,454 ビットで、合成後の FF は 1,432 個。差の 22 個は yosys が定数や重複として消したもの（平均の符号拡張と e の最下位ビットと見ているが、1 つずつは確かめていない）。これは計算の作業用の記憶で、流す件数によらない。包みのレジスタ 316 個は別モジュール。乗算器 0 個、論理 4%。47.6 MHz で、レーン（62.3）と Q（54.6）より遅い。最も遅い経路は平方根の最後の 1 ビットで、可変シフト（T から 2 ビットを選ぶ 128 対 1 の選択）、比較、引き算に、S ± r の足し算と絶対値を同じクロックで続けている（21.0 ns）。
-- **実測 12: zscreen を端から端まで回路にした**（2026-12-11、`hw/bsv/ZScreen.bsv`）。レーン（実測 3〜8）、Q（実測 10）、View（実測 11）をエポックの制御でつないだ。
-  - **制御**: ストリーム全体の M（n 31、S 63、SS 93、min・max 各 33、ヒストグラム 32 × 31 ビット、計 1,245 ビット）をレジスタに持つ。レーンの M は limb の和なので、S = SH·2¹⁶ + SL、SS = QHH·2³² + QHL·2¹⁷ + QLL に組み直して足す。エポックの流れは Engine::run と同じ。レーンを View で始め、エポックの項目を入れ（Q も 1 件ずつ進む）、満ちたらレーンを空にして M を足し、Q が空になってから View を作る。次のエポックの長さは min(n, E)。上限を超えた View で止まり、`refused` を立てる。
-  - **照合の相手**: 回路のモデル（`src/workloads/zscreen_circuit.rs`）。zscreen の Q、View、記録を、回路と同じ整数の式で書いた BSS のプログラムである。ρ の固定小数点の積は床なので（rhoc `numeric::Fixed`）、記録もその通りに写した。モデルは、判定と M のうちヒストグラム以外で本物の zscreen と項目ごとに一致する（`tests/circuit.rs`。Q を読まないので一致するはずで、実際に一致した）。ヒストグラムのずれは、宣言の範囲の 6 つのデータで 0 件、σ ≈ 10⁻⁴ で 39 件以上、EWMA の σ が宣言の外に落ちる値域の端のデータで 7,831 件以上（[bpu.md](bpu.md) 3.6）。
-  - **一致**: `zcircuit --trace` がモデルから入力と期待値（判定の列、止まったか、M、Q）を書き、Verilator の回路と比べる。9 つのデータ（σ ≈ 1 の 800 万件、σ ≈ 3000、段差、σ ≈ 10⁻⁴、σ ≈ 10⁻⁹、定数、値域の端、ほか。計 1,840 万件）で **すべてビット単位で一致した。** E = 64 のビルド（境界が 64 件ごと）で 4 つのデータ、上限を 1,000 件に下げたビルド（`EXACT_MAX_N=1000`、`--limit 1000`）で件数 999〜3,000 の 10 通りも一致した。後者は 1,024 件目の境界で止まり、それより前の判定と M が残る。
-  - **誤りを入れて確かめた（5 通り）**: 次のエポックの長さを min(n + 1, E) にする、SS の組み直しのシフトを 16 にする、View に Q ではなく初期値を渡す、max の合成を上書きにする、最後の半端なエポックを流さない。5 通りとも捕まった。σ ≈ 10⁻⁴ のデータだけでは 2 つを見逃した（上の limb が 0 になり、件数がちょうど境界に乗るため）。
-  - **クロック**: 800 万件で 10,754,716 クロック、1 件あたり 1.34。ホストが待たされたのは 2,754,611 クロック。内訳は、エポックの境界（約 280 クロック × 境界の数。DESIGN-7）と、レーンのフレームの切れ目（64 件ごとに 21 クロック。ρ の回路はフレームごとにリセットするので、次のフレームは前のフレームの最後の行が出るまで始められない。レーン単体の「1 件あたり約 1.2 クロック」と同じもの）。
-  - **フレームの切れ目は、DESIGN-8 の約束事の代償である**: 800 万件の待ちのうち、境界によるものは 1.4%、フレームの切れ目によるものは 24% だった。後者は「ρ は 1 回の呼び出しで 1 フレーム、次は rst」という約束事から来ていて、エポックの制御の問題ではない。対処するなら、フレームを大きくする（ROWS を上げる）か、ρ の側に連続して呼び出す仕組みが要る。今は測って記録するだけにする。速さは F-3 の完了条件ではなく、直すなら View の平方根の経路が先である。
-  - **記憶素子と速さ**（ECP5-85k、32 ビットのポートで包んだ全体。`ALL=1 hw/pnr.sh`）: FF 9,274（11%）、論理 24%、乗算器 38（24%）、EBR 3。モジュールごとの FF は、制御 1,283（宣言したレジスタは 1,278 = M 全体 1,245 + 制御 33。差の 5 個は確かめていない）、レーン 1,332、Q 255、View 1,433、ρ の回路と FIFO が残り。**42.7 MHz**。最も遅い経路は View の平方根の最後の 1 ビット（23.5 ns。単体の 21.0 ns より配線が長い）で、次に直すところである。
-- **実測 13: View の遅い経路を直した**（2026-12-11）。測った順に 2 段。どちらも、View の照合（4,367 か所）と全体の照合（9 つのデータ）がビット単位で変わらないことを確かめた。
-  - **平方根の桁を上から取る**: T から 2 ビットを桁の番号で選ぶ 128 対 1 の選択をやめ、T を毎クロック 2 ビットずつ上へ送って最上位の 2 ビットを読む。View 単体で 47.6 → 58.7 MHz。最も遅い経路は、除算の最後のビットから床の補正と lo の符号反転まで（17.0 ns）に移った。予定していた「S ± r を次のクロックに回す」は、測ると最も遅い経路ではなかったので、しなかった。
-  - **床の補正と符号反転を 1 クロック後に**: 最後の商のビットの後ろに続けず、次のクロックで行う。View 単体で 58.7 → 66.4 MHz、1 回 192 → 193 クロック。
-  - **全体**: 42.7 → 48.9 MHz（seed 1。seed 2 で 52.1、seed 3 で 50.3）。最も遅い経路は Q の 57×57 の二乗（20.5 ns）に移った。Q 単体で測ったときの見込みどおり。
-- **実測 14: tsdetect の Q を固定小数点にしたときの判定**（2026-12-11、`cargo run --release --example tsfixed -- FILE... --frac ...`）。tsdetect の判定は Q が作る警報だけを読むので、固定小数点は判定そのものに届く（zscreen では記録にしか届かなかった）。
-  - **写し**: Q の値（平均、分散、CUSUM 2 本、y ≈ 1/√var）をすべて小数部 F ビットで i128 に持つ。積は F で床のシフト（ρ と同じ）。K、H、L、CAP は 2 の冪なのでシフト。α は同じ表（n < SPAN で 1/(n+1) を F ビットに丸めたもの、以後 2⁻⁸ で正確）。x は小数部 28 ビットで入れる。Newton は 1 件に 2 段で、f64 と同じ。最初の推定値は f64 のビットからではなく、分散のビット長から 2 の冪で作る（v ∈ [2ᵉ, 2^(e+1)) に対して y₀ = 2^−⌈e/2⌉。v·y₀² が [0.5, 2) に入る）。f64 の写しは、本番のエンジンと判定が一致することを先に確かめる。
-  - **判定のずれ**（f64 と異なる判定の数、検出数の差。閾値をかすめるデータは OPEN-2 のもの（シード 0x3f3、200 万件、f64 で検出 392）を、平均 10 のまわりで c 倍に縮め・広げた）:
+  - The items that shifted are either near a boundary (the 1 item for σ ≈ 1 at 28 bits has z² of 1.5624999 vs. 1.5625002) or ones whose variance collapsed to nearly 0 (for σ ≈ 10⁻⁴ at 32 bits, the step size is 2.3×10⁻¹⁰ against a variance ≈ 10⁻⁹). The fraction bits needed are set by σ: about 2·log₂(1/σ) + 24 bits.
+  - **Decided**: zscreen declares σ ≥ 2⁻⁸ and gives Q 40 fraction bits ([bpu.md](bpu.md) 3.6). On data within the declaration, 36 bits or more give 0 shifted items. Holding the variance as a mantissa and exponent (block floating point) will be considered if a single unit needs to handle data whose σ spans many orders of magnitude. View's k already uses the same idea.
+- **Measurement 10: Put zscreen's Q in a Bluespec circuit** (2026-12-11, `hw/bsv/ZScreenQ.bsv`). Q is a recurrence that reads the previous item's Q, so it was written in Bluespec as registers and rules rather than as an array program. The update is the same as in Measurement 9, with 40 fraction bits.
+  - **Structure**: only the mean forms a 1-clock loop (subtract, shift, add). The square reads only d, so it is moved out of the loop and pipelined into the variance. The variance loop is add, shift, subtract. Q is read once per epoch, when no items are in flight.
+  - **Widths**: mean Int#(57) (17.40). Rounding x to 28 fraction bits can reach exactly 2¹⁵, so a signed 16-bit integer part is not enough. Variance UInt#(71) (31.40). For inputs with |x| < 2¹⁵ the variance does not exceed 2³⁰ (because it is a weighted variance of values spanning 2¹⁶. Checked in f64 with an input that stays long at one end and then jumps to the other, and with an input that each time picks the side that maximizes the variance: both reach 0.99999995 times 2³⁰). In simulation, it stops if the variance does not fit in 31.40.
+  - **Check**: `qfixed --trace 40` writes, from the Rust mirror (`advance_fixed`), the inputs and Q after each of the first 2,000 items and at each epoch boundary. The circuit's Q matched bit for bit at all 2,022 points on 4 datasets (σ ≈ 1, a step of σ between 0.01 and 100, σ = 2⁻⁸, and one that alternates between sticking to both ends of the value range; 300,000 items each). The same with input every clock and with the host pausing at random. On the edge data the mean reaches exactly 2¹⁵ and the variance uses up to 99.995% of 31.40. Checked by injecting faults (mutations): making the mean's shift a division toward 0, making the variance decay 2⁻⁷, shifting the square's shift by 1, not setting the mean on the first item. All 4 were caught on all 4 datasets.
+  - **Storage elements and speed** (ECP5-85k, alone): 255 FF = Q 129 (mean 57, variance 71, seen 1) + square pipeline 126 (|d| 58 and square 68, including valid bits). 16 multipliers, logic 1%. One item per clock, independent of the item count. 54.6 MHz. The slowest path is where the 57×57 square is built in one stage (18.3 ns), not the mean and variance loops. Connected to the lane (62.3 MHz), this sets the overall frequency.
+- **Measurement 11: Put zscreen's View in a Bluespec circuit** (2026-12-11, `hw/bsv/ZScreenView.bsv`). Like Rust's `view`, it builds the View the lane reads (lo, hi, mean, 1/var·4ᵏ, k) from the whole stream's M (n, S, SS) and Q.
+  - **Shape**: it changes only once per epoch, so the heavy operations take a sequential form that advances one bit per clock. n·SS and S² take 62 clocks by shift and add, ⌊√T⌋ takes 64 clocks one bit at a time, and ⌊(S + r)/n⌋ and ⌈(S − r)/n⌉ take 65 clocks side by side. 1/var is built alongside in parallel. 192 clocks in total. No wide multipliers or dividers are built (0 multipliers).
+  - **Formulas**: the bounds are `exact_bounds` itself. The mean is Q's mean, floor-shifted to 28 fraction bits. 1/var is ⌊2^(e+28)/V⌋, where V is the variance with 40 fraction bits and e is the smallest even number with 2ᵉ ≥ V. 2ᵉ/V lies in [1, 4), so k = (e − 40)/2 is the same as Rust's `scale`. It can differ from Rust's f64 1/var in the last bit, so the mirror (`view_circuit` in `bench/qfixed.rs`) was made the comparison target.
+  - **Declaration**: n ≤ EXACT_MAX_N = 1,518,500,249. This is the range in which `exact_bounds` is exact in i128, giving |S| < 2⁶², SS < 2⁹³. **Beyond it is refused (Decided 2026-12-11, [bpu.md](bpu.md) 3.6)**: at the boundary that exceeds it, the circuit's View outputs `over`, the software View also carries `over`, and both stop there. Rust's f64 bounds were removed. n at the exceeding boundary is at most EXACT_MAX_N + E, so the widths of N, S, SS suffice as they are. Added n = EXACT_MAX_N + 1 and EXACT_MAX_N + E to the edge tests (they matched; an off-by-one error in the limit was caught). At 62 MHz and one item per clock, this count is reached in about 25 seconds.
+  - **Check**: `qfixed --trace 40` writes, at each epoch boundary of real data, the (M, Q) the circuit sees and the View that should be built from it (34 points each on 4 datasets). `qfixed --view-edges` writes the edges of the declared widths (4,231 points): at n = EXACT_MAX_N, all items +2³¹, all items −2³¹, half and half (T near 2¹²⁷), V a power of 2 and ±1 from it, V = 2⁷¹ − 1, mean ±2⁵⁵, random. **All 4,367 points matched bit for bit.**
+  - **A width error found by the edge tests**: V = 2⁷¹ − 1 gives e = 72, but 2ᵉ was built in 72 bits, so it wrapped around to 0 and the scale loop did not terminate. Made it 73 bits (the 3rd time for the width checkpoint in [bpu.md](bpu.md) 3.6). The testbench cuts off at 1,000 clocks.
+  - **Checked by injecting faults (7 mutations)**: removing the floor-division correction, changing T's coefficient 16 to 8, removing the +1 in the square root's trial value, setting k's base to 42, shifting the mean's shift by 1, dropping |S|'s top bit, advancing e 1 at a time. All 7 were caught by the edge tests. Real data alone missed 2: the floor-division correction (caught only by the σ = 2⁻⁸ data) and |S|'s top bit.
+  - **Effect on the record**: with the circuit's 1/var (truncated to 28 fraction bits), the record shifts on Measurement 9's data were the same as with the f64 1/var (with 40 fraction bits, 0 items within the declaration, 403 for σ ≈ 10⁻⁴. `qfixed --circuit-view`).
+  - **Storage elements and speed** (ECP5-85k, alone, wrapped in a 32-bit port. `VIEW=1 hw/pnr.sh`): the declared registers are 1,454 bits, and the FF after synthesis 1,432. The difference of 22 are ones yosys removed as constants or duplicates (we take them to be the mean's sign extension and e's lowest bit, but have not verified them one by one). This is working storage for the computation, independent of the number of items streamed. The wrapper's 316 registers are a separate module. 0 multipliers, logic 4%. 47.6 MHz, slower than the lane (62.3) and Q (54.6). The slowest path is the last bit of the square root, where a variable shift (a 128-to-1 select picking 2 bits from T), a comparison, and a subtraction are followed in the same clock by the S ± r addition and the absolute value (21.0 ns).
+- **Measurement 12: Put zscreen in a circuit end to end** (2026-12-11, `hw/bsv/ZScreen.bsv`). Connected the lane (Measurements 3–8), Q (Measurement 10), and View (Measurement 11) with epoch control.
+  - **Control**: holds the whole stream's M (n 31, S 63, SS 93, min and max 33 each, histogram 32 × 31 bits, 1,245 bits in total) in registers. The lane's M is limb sums, so it is reassembled as S = SH·2¹⁶ + SL, SS = QHH·2³² + QHL·2¹⁷ + QLL before adding. The epoch flow is the same as Engine::run. Start the lane with View, feed the epoch's items (Q also advances one item at a time), when full drain the lane and add M, and build View after Q is empty. The next epoch's length is min(n, E). It stops at a View over the limit and raises `refused`.
+  - **Check target**: the circuit model (`src/workloads/zscreen_circuit.rs`). It is a BSS program that writes zscreen's Q, View, and record with the same integer formulas as the circuit. ρ's fixed-point product is a floor (rhoc `numeric::Fixed`), so the record mirrors that too. The model matches zscreen itself item by item on the verdicts and on M except the histogram (`tests/circuit.rs`; they do not read Q, so they should match, and they did). Histogram shifts: 0 items on 6 datasets within the declaration, 39 or more for σ ≈ 10⁻⁴, and 7,831 or more on the value-range-edge data, where the EWMA's σ falls outside the declaration ([bpu.md](bpu.md) 3.6).
+  - **Match**: `zcircuit --trace` writes the inputs and expected values (the verdict sequence, whether it stopped, M, Q) from the model, and they are compared with the circuit in Verilator. On 9 datasets (8 million items with σ ≈ 1, σ ≈ 3000, a step, σ ≈ 10⁻⁴, σ ≈ 10⁻⁹, constant, value-range edges, and others; 18.4 million items in total) **everything matched bit for bit.** A build with E = 64 (a boundary every 64 items) on 4 datasets, and a build with the limit lowered to 1,000 items (`EXACT_MAX_N=1000`, `--limit 1000`) on 10 cases with item counts from 999 to 3,000, also matched. The latter stops at the boundary at the 1,024th item, keeping the verdicts and M from before it.
+  - **Checked by injecting faults (5 mutations)**: making the next epoch's length min(n + 1, E), making the SS reassembly shift 16, passing View the initial value instead of Q, making the max merge an overwrite, not streaming the last partial epoch. All 5 were caught. The σ ≈ 10⁻⁴ data alone missed 2 (because the upper limb becomes 0, and the item count falls exactly on a boundary).
+  - **Clocks**: 10,754,716 clocks for 8 million items, 1.34 per item. The host was made to wait 2,754,611 clocks. The breakdown is the epoch boundaries (about 280 clocks × the number of boundaries; DESIGN-7) and the gaps between the lane's frames (21 clocks per 64 items. ρ circuits reset every frame, so the next frame cannot start until the last row of the previous frame is out. This is the same thing as the lane alone's "about 1.2 clocks per item").
+  - **The frame gaps are the price of DESIGN-8's conventions**: of the wait for 8 million items, 1.4% was due to boundaries and 24% to frame gaps. The latter comes from the convention "ρ does one frame per invocation, then rst", and is not a problem of the epoch control. Addressing it would need larger frames (raising ROWS) or a mechanism on the ρ side for consecutive invocations. For now it is only measured and recorded. Speed is not an F-3 completion criterion, and if anything is fixed, View's square-root path comes first.
+  - **Storage elements and speed** (ECP5-85k, the whole wrapped in a 32-bit port. `ALL=1 hw/pnr.sh`): FF 9,274 (11%), logic 24%, multipliers 38 (24%), EBR 3. FF per module: control 1,283 (the declared registers are 1,278 = the whole M 1,245 + control 33; the difference of 5 is not verified), lane 1,332, Q 255, View 1,433, and the rest ρ circuits and FIFOs. **42.7 MHz**. The slowest path is the last bit of View's square root (23.5 ns; the wiring is longer than in the 21.0 ns alone), and it is the next thing to fix.
+- **Measurement 13: Fixed View's slow path** (2026-12-11). Two steps, in the order measured. For both, verified that the View check (4,367 points) and the whole check (9 datasets) are unchanged bit for bit.
+  - **Take the square root's digits from the top**: dropped the 128-to-1 select that picks 2 bits from T by digit index; instead T is shifted up 2 bits every clock and its top 2 bits are read. View alone 47.6 → 58.7 MHz. The slowest path moved to the span from the division's last bit through the floor correction and lo's negation (17.0 ns). The planned "move S ± r to the next clock" was not done, because measurement showed it was not the slowest path.
+  - **The floor correction and negation one clock later**: done on the next clock instead of chained after the last quotient bit. View alone 58.7 → 66.4 MHz, 192 → 193 clocks per run.
+  - **Whole**: 42.7 → 48.9 MHz (seed 1; 52.1 at seed 2, 50.3 at seed 3). The slowest path moved to Q's 57×57 square (20.5 ns), as expected from measuring Q alone.
+- **Measurement 14: tsdetect's verdicts when its Q is made fixed-point** (2026-12-11, `cargo run --release --example tsfixed -- FILE... --frac ...`). tsdetect's verdict reads only the alarms Q produces, so fixed point reaches the verdict itself (in zscreen it reached only the record).
+  - **The copy**: all of Q's values (mean, variance, the two CUSUMs, y ≈ 1/√var) are held in i128 with F fraction bits. Products are shifted by F with floor (the same as ρ). K, H, L and CAP are powers of 2, so they are shifts. α is the same table (1/(n+1) rounded to F bits for n < SPAN, exactly 2⁻⁸ thereafter). x is entered with 28 fraction bits. Newton is 2 steps per item, the same as f64. The initial estimate is made not from the f64 bits but as a power of 2 from the bit length of the variance (for v ∈ [2ᵉ, 2^(e+1)), y₀ = 2^−⌈e/2⌉; v·y₀² falls in [0.5, 2)). The f64 copy is first verified to give the same verdicts as the production engine.
+  - **Verdict divergence** (the number of verdicts that differ from f64, and the difference in detection count. The threshold-grazing data is OPEN-2's (seed 0x3f3, 2 million items, 392 detections in f64), shrunk and widened by a factor c around the mean 10):
 
-    | データ | σ | .24 | .28 | .32 | .36 | .40 | .44 |
+    | Data | σ | .24 | .28 | .32 | .36 | .40 | .44 |
     |---|---|---|---|---|---|---|---|
-    | 閾値をかすめる（c = 1000） | ≈ 570 | 0 | 0 | 0 | 0 | 0 | 0 |
-    | 閾値をかすめる（c = 1） | ≈ 0.57 | 0 | 0 | 0 | — | 0 | — |
-    | 同上、30,000 ずらす | ≈ 0.57 | 0 | 0 | 0 | 0 | 0 | 0 |
-    | 閾値をかすめる（c = 2⁻⁴） | ≈ 0.036 | 284（+16） | 16（+1） | 0 | 0 | 0 | 0 |
-    | 閾値をかすめる（c = 2⁻⁸） | ≈ 2.2×10⁻³ | 全滅 | 11,080（+538） | 300（+17） | 16（+1） | 0 | 0 |
-    | 閾値をかすめる（c = 2⁻¹²） | ≈ 1.4×10⁻⁴ | 全滅 | 全滅 | 全滅 | 11,056（+536） | 300（+17） | 16（+1） |
-    | ts、ts_dense、ts_dense100 | ≈ 0.6 | 0 | 0 | 0 | — | 0 | — |
+    | Threshold-grazing (c = 1000) | ≈ 570 | 0 | 0 | 0 | 0 | 0 | 0 |
+    | Threshold-grazing (c = 1) | ≈ 0.57 | 0 | 0 | 0 | — | 0 | — |
+    | Same, shifted by 30,000 | ≈ 0.57 | 0 | 0 | 0 | 0 | 0 | 0 |
+    | Threshold-grazing (c = 2⁻⁴) | ≈ 0.036 | 284 (+16) | 16 (+1) | 0 | 0 | 0 | 0 |
+    | Threshold-grazing (c = 2⁻⁸) | ≈ 2.2×10⁻³ | total failure | 11,080 (+538) | 300 (+17) | 16 (+1) | 0 | 0 |
+    | Threshold-grazing (c = 2⁻¹²) | ≈ 1.4×10⁻⁴ | total failure | total failure | total failure | 11,056 (+536) | 300 (+17) | 16 (+1) |
+    | ts, ts_dense, ts_dense100 | ≈ 0.6 | 0 | 0 | 0 | — | 0 | — |
 
-    判定が一致するのに要る小数部は、約 2·log₂(1/σ) + 22 ビット。zscreen の Q（実測 9）とほぼ同じ形である。値を広げる側（σ ≈ 570）や |x| の上限近くでは 24 ビットで足りる。
-  - **σ の誤差**（|y·√var − 1|、立ち上がりの後。√ は測るためだけに f64 で取る）: 小数部が足りている限り、最大は f64 と同じ（閾値をかすめるデータで 9.63×10⁻⁴、ts 系で 1.03〜1.04×10⁻³。導出の上界 1.07×10⁻³ の内側）。99.9% 点は 1.6〜2.6×10⁻⁷ で、これも f64 と同じ。最大の誤差は分散の跳ねを 2 段の Newton が追いかけるときのもので、固定小数点からは来ていない。小数部が足りないと誤差も崩れる（全滅した場合で 2.3×10⁻²）。
-  - **最初の推定値**: 作り直しは、どのデータでも 1〜6 回（立ち上がりの最初の数件）しか起きなかった。分散は 1 件ごとに少ししか動かないので、y は前の値から追いかけ、推定値を作り直すことはほとんどない。そのため、f64 のビットから作る推定値を 2 の冪に替えても、収束の挙動は変わらなかった（誤差の最大と 99.9% 点が f64 と同じ）。
-  - **同じ値が続くデータ**: 3,000 件の通常の値と、50〜5,000 件の同じ値の区間を交互に置いた 18 万件では、小数部 32 ビット以上で判定は f64 と一致した。ただしこのデータは最初の同じ値の区間で警報が立ったまま戻らず（f64 でも同じ）、警報中は基準が止まるので、分散が 0 へ落ちる経路は**試せていない**。届きにくいことは分かるが、届く入力がないとは言えない。測っていない範囲であり、安全だとは読まないこと（[bpu.md](bpu.md) 3.6）。
-- **実測 15: tsdetect の Q を Bluespec の回路にした**（2026-12-11、`hw/bsv/TsQ.bsv`）。OPEN-6 の判断どおり、積 1 つを 1 段とする多段の形にした。
-  - **形**: 乗算器は 1 つで共有する。各クロックが、前のクロックで入れたオペランドの積を受け取り、次の積のオペランドを入れる。1 件は put、σ = var·y（同じクロックで CUSUM 2 本と警報）、α·d、α·d²、(1−α)·(var + α·d²)（ここで警報が基準の更新を選ぶ）、Newton 1 段に 3 つ（v·y、v·y²、y·(1.5 − t/2)）× 2 段で、11 クロック。y の推定値を作り直すときは 2 クロック足す。α は表（1/(n+1) を 40 ビットに丸めたもの 256 個）で、添字は件数のカウンタ。件数は SPAN = 256 まで数えて止める（Q が件数を使うのはそれだけなので）。K、H、L、CAP はシフト。
-  - **幅**: 平均 17.40、分散 31.40、CUSUM 各 20.40（CAP·σ まで）、y 21.40（推定値は最大 2²⁰）、件数 9 ビット、警報 1 ビット。Q は計 319 ビット。積と途中の値は 74 ビット（分散 + α·d² が立ち上がりの α = 1/2 で 2⁷² 近くまで届くため）。シミュレーションでは、どれかが宣言した幅に収まらなければ止まる。
-  - **照合**: `tsfixed --trace` が Rust の写し（`advance_fixed`、小数部 40 ビット）から、入力と、最初の 3,000 件の 1 件ごとと以後 997 件ごとの Q を書き出す。9 つのデータ（閾値をかすめるもの、それを 2⁻⁸ と 1,000 倍に縮め・広げたもの、30,000 ずらしたもの、ts 系 3 つ、同じ値が続くもの、立ち上がりの終わりに段差を置いたもの。計 1,318 万件）で、ホストが休む場合も含め、**すべてビット単位で一致した。** 1 件ちょうど 11 クロック。
-  - **誤りを入れて確かめた（5 通り）**: α の表の添字を 254 で止める、警報中も平均を動かす、推定値を作り直す範囲を 2 で切る、立ち上がりの終わりを 255 にする、警報を解く比較を `<=` にする。前の 3 つは捕まった（範囲の誤りは同じ値が続くデータでだけ）。立ち上がりの終わりの誤りは、どのデータでも捕まらなかったので、256 件目のちょうど手前に段差を置くデータを作り、それで捕まった。**`<=` の誤りは捕まっていない。** CUSUM がちょうど σ に等しくなる項目でしか結果が変わらず、固定小数点ではまず起きない。
-  - **記憶素子と速さ**（ECP5-85k、32 ビットのポートで包んだ単体。`TSQ=1 hw/pnr.sh`）: 宣言したレジスタは 810 ビット（Q 319 と、オペランド・途中の値・状態）、合成後の FF は 683 個（使わない上位ビットを yosys が消した）。乗算器 28 個、論理 8%、EBR 2（α の表）。**22.2 MHz**。最も遅い経路は、74×74 の積から σ を受け取り、CUSUM の比較と警報の判定まで同じクロックで続けるところ（45.0 ns）。1 件 11 クロックなので、約 200 万件/秒。zscreen の全体（約 3,650 万件/秒）の約 18 分の 1（[bpu.md](bpu.md) 3.1）。
-  - **次の候補（測った後、別のコミットで）**: 積の幅を必要な有効桁まで狭める。σ の積と、CUSUM・警報の比較を別のクロックに分ける。
-  - **σ の積と比較を分けた（2026-12-11）**: σ を受け取るクロックでは σ をレジスタに入れるだけにし、CUSUM と警報の比較は次のクロック（α·d の積を受け取るクロック）で、保持した σ から行う。積の後ろに比較が続く経路がなくなった。比較は積を受け取るだけだったクロックに入ったので、**1 件は 11 クロックのまま**（最悪 15 も同じ）。9 つのデータで Q とクロック数はビット単位で変わらない。22.2 → 31.1 / 31.5 / 31.4 MHz（seed 1 / 2 / 3）で、件数あたりも同じ割合で約 280 万件/秒になった。最も遅い経路は 74×74 の積そのもの（オペランドのレジスタから次のオペランドのレジスタまで、31.9 ns、うち配線 21.2 ns）。残る手は積の幅を狭めること。
-    - **多段にするときの一般的な代償**: 段を足して周波数を上げると、1 件あたりのクロック数も増えるので、件数あたりの改善は周波数の改善より小さくなる。今回それが起きなかったのは、比較を、積を受け取るだけだった既存のクロックに入れられたからで、いつもそうできるわけではない。
-  - **積の幅を狭める前の測定（2026-12-11、`tsfixed --widths`、`--mant M`）**:
-    - **使っているビット数**: 10 個の積のオペランドが実際に使うビット数は、データの σ で大きく動く。分散は σ ≈ 2.2×10⁻³ で 23 ビット、σ ≈ 570 で 59 ビット。y はその逆で 50 ビットと 32 ビット。1 つのデータの中では、2 つのオペランドのビット数の和がほぼ一定で（var·y ≈ σ）、両方が同時に大きくなることはない。74×74 は、宣言の範囲のどの σ にも対応するための幅で、どのデータも片側の一部しか使わない。**固定小数点のままでは、積はあまり狭められない。**
-    - **仮数だけで掛けたら**: Q の値は小数部 40 ビットの固定小数点のまま持ち、各積のオペランドだけを上位 M ビットに切り詰めて掛けた（0 方向の切り捨て。M ビットの乗算器が仮数を見る形）。判定のずれは、M = 24 以上で 6 つのデータ（σ ≈ 2.2×10⁻³〜570、立ち上がりの段差を含む）すべて 0 件。M = 18 では、どのデータでも 16〜44 件ずれ、検出が 1 個増えた。
-    - これは回路の計算の定義を変える（モデルも同じ切り詰めを写す）。
-    - **M = 30 で組んで測った（2026-12-11）**: 9 つのデータすべてで判定のずれは 0 件、σ の誤差は変わらず（f64 との比較）。回路は M = 30 のモデルとビット単位で一致した。切り詰めのあるなしで Q は 5,004 か所中 5,003 か所で違うので、このテストは切り詰めを見分ける。乗算器は 28 → 4 個に減ったが、**周波数は 31.4 → 13.6 MHz（seed 1〜3 で 13.6 / 13.4 / 13.7）に落ちた。** 最も遅い経路は 73.1 ns（うち配線 50.5 ns）で、1 つのクロックに、先頭の 0 を数える回路、74 ビットのシフタ、30×30 の積、148 ビットのシフタ（床の補正を含む）が直列に並んだ。見込みのとおり、積を狭めた分をシフタが食い、配線はかえって伸びた。
-    - **戻した（決定、2026-12-11）**: 74×74 の版（31.4 MHz）に戻し、モデルも切り詰めなしに戻した。`tsfixed --mant M` は測定用に残す。この測定から残すことは次の 3 つ。
-      - **面積の利点**: 乗算器は 28 → 4 個になる。面積が厳しくなったとき（特に ASIC で乗算器の数が効くとき）に、段を分ける形や下の (c) を考える材料にする。
-      - **論理を減らしても配線が縮むとは限らない**: 73.1 ns のうち 50.5 ns が配線だった。積を狭めて論理を減らしても、前後にシフタが並べば配線はかえって伸びる。F-3 のこの先でも出てくる形として残す。
-      - **(c) Q をはじめから仮数と指数で持つ形**: 今回遅かったのは、積のたびに正規化（先頭の 0 を数え、シフトする）をしていたためである。Q の値をはじめから仮数と指数で持てば毎回の正規化は要らず、別の結果になりうる。ただし Q の表現を変える大きな変更なので、別に検討する。
-    - **速さ（決定、2026-12-12）: 要件が出るまで保留する。** 目標の速さがないまま最適化すると、測る基準がないまま作業することになる。31.4 MHz が遅いかどうかは、使う相手が決まって初めて分かる。上の (c) も、速さの要件が出たときの選択肢として残す。
-- **実測 16: tsdetect を端から端まで回路にした**（2026-12-11、`hw/bsv/TsDetect.bsv`）。Q（実測 15）、M のレーン、エポックの制御をつないだ。
-  - **境界の重さは、E ではなく View が何を読むかで決まる**: tsdetect の View は Q の警報だけで、M を読まない（その後、件数の上限のために M の件数だけを読むようになった。件数は制御が自分で数えているので、下の構成は変わらない）。そのため境界でレーンを空にする必要がなく、レーンはエポックと関係なく流し続ける（M は結合的なので、どこで区切って足しても同じ）。Q は 1 件を最後まで計算してから次を受け取る形なので、境界の時点で Q はもう空である。境界でやることは、警報の 1 ビットを読むことだけになった。**境界の止まりは、4 件ごとにちょうど 1 クロック**（200 万件で境界 50 万回、各 11 クロックの待ちのうち 1 クロックが境界のもの）。1 件あたり 11.25 クロックのうち 0.25 クロックで、全体の 2.2%。zscreen で境界が重かったのは、View が M を読むのでレーンを空にし、192 クロックかけて計算していたためで、E が小さいこと自体ではなかった（DESIGN-7）。
-  - **M のレーン**: zscreen のレーン（ZScreenLane）に、何も通さず何も記録しない View（境界を ±NO_BOUND、1/var を 0）を与えて使う。レーンが出す件数と limb の和が tsdetect の M の n、S、SS になる。判定は View の警報で、警報中の件数は制御側で、警報の下で入れた項目を数える。zscreen の通過判定と記録の ρ の回路は空回りし、その分の面積は無駄になる（tsdetect のレーンを別に書くまで）。レーンの区間は SEG 件（既定 2²⁰。レーンの M は 2²¹ まで持つ）で切り替える。
-  - **照合の相手**: 回路のモデル（`src/workloads/tsdetect_circuit.rs`）。tsdetect の Q を回路と同じ整数の式で書いた BSS のプログラムで、`tsfixed` と同じ計算をする（定数の除算は、INV-6 の検査に捕まったので、シフトで書いた）。**照合は 3 段だが、zscreen と中身が違う**（[bpu.md](bpu.md) 12）。(1) M の n、S、SS は f64 の tsdetect と一致する（`tests/circuit.rs`）。(2) 判定、警報中の件数、Q は、このモデルと一致する。(3) モデルと f64 の tsdetect の判定のずれは、9 つのデータで 0 件、検出数と警報中の件数も同じだった（`tscircuit`、E = 4 のエンジンの上で）。
-  - **一致**: `tscircuit --trace` がモデルから入力と期待値（判定の列、M、Q）を書き、Verilator の回路と比べる。9 つのデータ（計 1,318 万件）で **すべてビット単位で一致した。** レーンの区間を 1,000 件に下げたビルド（`SEG=1000`）でも 3 つのデータで一致した（区間の切り替えを通る）。
-  - **誤りを入れて確かめた（4 通り）**: 境界で警報を読まない、次のエポックの長さを min(n + 1, E) にする、エポックの最初の項目を警報中の件数に数えない、判定に生きた Q の警報を使う（凍結した View ではなく）。4 通りとも捕まった。
-  - **クロック**: 1 件 11.25 クロック（Q の 11 と、4 件ごとの境界の 1）。200 万件で 22,500,206 クロック。
-  - **記憶素子と速さ**（ECP5-85k、32 ビットのポートで包んだ全体。`TS=1 hw/pnr.sh`）: FF 7,358（8%）、論理 20%、乗算器 50（32%）、EBR 5。**30.1 MHz**、約 268 万件/秒。最も遅い経路は Q の 74×74 の積（33.2 ns、うち配線 23.2 ns）で、Q 単体（31.4 MHz）とほぼ同じ。借りている zscreen のレーンの、空回りする回路（通過判定 321 FF、記録の 2 つ 2,027 FF と乗算器 16）は、使わないのに面積を取っている。**この使用量は、tsdetect が使っていない部分を含む**（乗算器 50 個のうち 16 個、FF の約 2,350 個）。tsdetect が ECP5 で実際に要る面積として読まないこと。
-  - **専用のレーン（決定、2026-12-11）**: 面積を見てから決める。速さには効かない（Q が律速）。
-  - **件数の上限（決定、2026-12-11）**: zscreen と同じく宣言し、`admits` で止める（[bpu.md](bpu.md) 3.6）。MAX_N = 2³¹ − 1 − E。回路は境界で、制御が数えた件数が上限を超えていれば、レーンの最後の区間を合わせて止まり、`refused` を立てる。上限を 1,000 件に下げたビルド（`TS_MAX_N=1000`、`tscircuit --limit 1000`）で、件数 999〜3,000 の 10 通りがモデルと一致した（1,004 件目の境界で止まる）。最初は、最後の項目がちょうど上限を超える境界に乗る場合（1,004 件）だけ食い違った。回路の `finish` が、その境界より先に動いていたためで、zscreen と同じく境界が済んでから `finish` を受け付けるようにした。上限を 1 ずらす誤りは捕まった。上限より手前では、tsdetect の CLI の出力はバイト単位で変わらない。
-- **実測 17: topk を端から端まで回路にした**（2026-12-11、`hw/bsv/TopK.bsv`）。
-  - **形**: M は上位 K = 32 個そのもので、降順にレジスタに持つ。項目は 1 クロックで挿入する。32 個と並べて比べ、それより小さいものを 1 つずつ下へずらす（比較器 32 個）。上位 K 個の合成は整列で、ρ は整列を持たないので、Bluespec で書いた（F-2 の決定）。上位 K 個は和集合の上位 K 個なので、すべての項目を 1 本のレーンで挿入すれば、それがストリーム全体の M になり、区間で区切って足し合わせる必要がない。View は K 番目（K 個に満たない間はなし、すべて通す）。Q は空。件数 n は数えるだけで View も判定も読まないので、Rust と同じ 64 ビットで持ち、件数の上限は宣言しない。
-  - **照合は 1 段**: M（上位 32 個、埋まった数、件数）も判定もすべて整数で、固定小数点のモデルが要らない。回路は Rust の topk そのものと比べる（`topkcircuit --trace`）。7 つのデータ（i.i.d. 100 万件、上昇傾向 100 万件、同じ値が並ぶもの、値域の両端、32 件に満たないもの、下降するもの、31 件で境界をまたぐもの）で、**すべてビット単位で一致した。**
-  - **誤りを入れて確かめた（5 通り）**: 判定を `>=` にする、次のエポックの長さを min(n + 1, E) にする、の 2 つは捕まった。残る 3 つは原理的に観測できない。同じ値の挿入位置を前にする誤りは、M が値だけを持つので並びが変わらない。埋まった数の判定をずらす 2 つ（View の「K 個そろったか」を 31 個で真にする、挿入で「上の場所が空か」を 1 つずらす）は、空の場所が 33 ビットの最小値（−2³²）で、入力は −2³¹ 以上なので、比べても比べなくても必ず勝つ。空かどうかの確かめは、実際には効いていない。
-  - **境界の止まり**: 境界 1 回にちょうど 1 クロック（100 万件で 15,630 クロック、64 件ごと、全体の 1.5%）。View は M の中身（K 番目）を読むが、レーンが 1 クロックで M を更新するので、空にするのに 1 クロックしかかからない。
-  - **記憶素子と速さ**（ECP5-85k、32 ビットのポートで包んだ全体。`TOPK=1 hw/pnr.sh`）: FF 1,192 で、宣言したレジスタ（上位 32 個 1,056 + 埋まった数 6 + 件数 64 + View 34 + 制御 32）とちょうど一致する。乗算器 0、論理 7%。**113〜118 MHz**（seed 1〜3 で 117.5 / 115.5 / 112.8）。1 件 1 クロックで、約 1.1 億件/秒。最も遅い経路は挿入の比較から上位 32 個の書き込み許可まで（8.9 ns）。ρ の grade は長さ n の行の順位付けに n² クロック前後かかる（rhoc の記述。BPU では測っていない）ので、比較器を並べる形が 1 件 1 クロックで済むことは、ρ に載せないという F-2 の判断と合う。
-- **実測 18: aggregate を端から端まで回路にした**（2026-12-11、`hw/bsv/Aggregate.bsv`）。
-  - **形**: Q も View も空で、判定はすべて Drop なので、回路は M のレーンだけになる。M は 64 キーの表で、1 行 352 ビット（件数 64、和 96、二乗和 126、最小 33、最大 33）。項目は、そのキーの行を読み、足して書き戻す。幅は、Rust の u64 が数えられる件数まで正確に持てるように取った（|s| ≤ n·2³¹ < 2⁹⁵、ss ≤ n·2⁶² < 2¹²⁶）。キーを見たかどうかは、表の外のレジスタに 1 キー 1 ビットで持つので、表に初期値は要らない。fx² は 1 段前で計算する（乗算器 4 個）。平均と標準偏差は、`finalize` が最後に M から計算するもので、回路の外にある。
-  - **エポックの制御は置かなかった**: エポックの区切りに依存する処理が無いためである。境界の止まりは 0 クロックだが、これは測って出た値ではなく、作りの上でそうなっている。DESIGN-7 の結論（境界の重さ = レーンを空にする時間 + View の計算の時間）で、両方が 0 になる端にあたる。
-  - **照合は 1 段**: 予想では 2 段（平均などの小数を固定小数点のモデルと比べる）だったが、M はすべて整数で、小数は finalize にしか現れなかった。回路の M は、Rust の aggregate の M と直接比べる（`aggcircuit --trace`）。データは 10 個で、計 507,611 件：
-    - i.i.d. 20 万件
-    - 偏ったキー 10 万件
-    - 同じキーだけ
-    - 同じキーが 1〜4 件続く
-    - 2 キー交互
-    - 値域の両端（±2³¹ を含む）
-    - 10 件、1 件、0 件
-    - 64 キーを順に
+    The fraction bits needed for the verdicts to match are about 2·log₂(1/σ) + 22 bits. This is nearly the same form as zscreen's Q (Measurement 9). On the side that widens the values (σ ≈ 570) and near the upper limit of |x|, 24 bits suffice.
+  - **σ error** (|y·√var − 1|, after warm-up. √ is taken in f64 only for measuring): as long as there are enough fraction bits, the maximum is the same as f64 (9.63×10⁻⁴ on the threshold-grazing data, 1.03–1.04×10⁻³ on the ts family; inside the derived upper bound of 1.07×10⁻³). The 99.9th percentile is 1.6–2.6×10⁻⁷, also the same as f64. The maximum error arises when the 2-step Newton chases a jump in the variance, and does not come from fixed point. With too few fraction bits the error breaks down too (2.3×10⁻² in a total-failure case).
+  - **Initial estimate**: on every data set, the estimate was re-created only 1–6 times (in the first few items of warm-up). The variance moves only a little per item, so y follows from its previous value and the estimate is almost never re-created. So replacing the estimate made from the f64 bits with a power of 2 did not change the convergence behavior (the maximum error and the 99.9th percentile are the same as f64).
+  - **Data with runs of the same value**: on 180,000 items alternating 3,000 ordinary values with segments of 50–5,000 identical values, the verdicts matched f64 at 32 or more fraction bits. However, on this data the alarm went up in the first identical-value segment and never cleared (the same in f64), and the baseline stops during an alarm, so the path where the variance falls to 0 was **not tested**. It is known to be hard to reach, but one cannot say that no input reaches it. This is an unmeasured range; do not read this as safe ([bpu.md](bpu.md) 3.6).
+- **Measurement 15: tsdetect's Q as a Bluespec circuit** (2026-12-11, `hw/bsv/TsQ.bsv`). As OPEN-6 judged, it takes a multi-step form with one product per step.
+  - **Shape**: one multiplier is shared. Each clock receives the product of the operands entered on the previous clock and enters the operands of the next product. One item is put, σ = var·y (the two CUSUMs and the alarm on the same clock), α·d, α·d², (1−α)·(var + α·d²) (here the alarm selects the baseline update), and 3 per Newton step (v·y, v·y², y·(1.5 − t/2)) × 2 steps: 11 clocks. Re-creating y's estimate adds 2 clocks. α is a table (256 entries of 1/(n+1) rounded to 40 bits), indexed by the item counter. The item count stops at SPAN = 256 (since that is the only use Q makes of the count). K, H, L and CAP are shifts.
+  - **Widths**: mean 17.40, variance 31.40, each CUSUM 20.40 (up to CAP·σ), y 21.40 (the estimate is at most 2²⁰), item count 9 bits, alarm 1 bit. Q totals 319 bits. Products and intermediate values are 74 bits (because variance + α·d² reaches close to 2⁷² with α = 1/2 during warm-up). In simulation, it stops if any of these does not fit in its declared width.
+  - **Check**: `tsfixed --trace` writes, from the Rust copy (`advance_fixed`, 40 fraction bits), the input and Q for every item of the first 3,000 and every 997th item thereafter. On 9 data sets (the threshold-grazing data; it shrunk by 2⁻⁸ and widened by 1,000×; it shifted by 30,000; the 3 ts-family sets; runs of the same value; and a step placed at the end of warm-up. 13.18 million items in total), including cases where the host pauses, **all matched bit for bit.** Exactly 11 clocks per item.
+  - **Checked by injecting faults (5 kinds)**: stopping the α table index at 254, moving the mean even during an alarm, cutting the estimate re-creation range at 2, making the end of warm-up 255, and making the alarm-clearing comparison `<=`. The first 3 were caught (the range fault only on the same-value data). The warm-up-end fault was caught by no data set, so a data set placing a step just before the 256th item was made, and it was caught with that. **The `<=` fault has not been caught.** The result changes only on items where the CUSUM exactly equals σ, which practically never happens in fixed point.
+  - **Storage elements and speed** (ECP5-85k, standalone wrapped in a 32-bit port. `TSQ=1 hw/pnr.sh`): declared registers 810 bits (Q's 319 plus operands, intermediate values and state), 683 FFs after synthesis (yosys removed unused high bits). 28 multipliers, logic 8%, EBR 2 (the α table). **22.2 MHz**. The slowest path receives σ from the 74×74 product and continues through the CUSUM comparisons and the alarm decision on the same clock (45.0 ns). At 11 clocks per item, about 2 million items/s. About 1/18 of zscreen as a whole (about 36.5 million items/s) ([bpu.md](bpu.md) 3.1).
+  - **Next candidates (after measuring, in a separate commit)**: narrow the product width to the significant digits needed. Split the σ product and the CUSUM/alarm comparisons into separate clocks.
+  - **Split the σ product and the comparisons (2026-12-11)**: on the clock that receives σ, σ is only put into a register, and the CUSUM and alarm comparisons are done on the next clock (the clock that receives the α·d product) from the held σ. No path now has a comparison following a product. The comparisons went into a clock that had only been receiving a product, so **an item stays at 11 clocks** (the worst case of 15 is also unchanged). On the 9 data sets, Q and the clock counts are unchanged bit for bit. 22.2 → 31.1 / 31.5 / 31.4 MHz (seed 1 / 2 / 3), and per item it improved by the same ratio, to about 2.8 million items/s. The slowest path is the 74×74 product itself (from the operand registers to the next operand registers, 31.9 ns, of which routing 21.2 ns). The remaining move is to narrow the product width.
+    - **The general cost of adding steps**: adding steps to raise the frequency also raises the clocks per item, so the per-item improvement is smaller than the frequency improvement. That did not happen this time because the comparisons could go into an existing clock that was only receiving a product; that is not always possible.
+  - **Measurement before narrowing the product width (2026-12-11, `tsfixed --widths`, `--mant M`)**:
+    - **Bits in use**: the number of bits that the operands of the 10 products actually use varies widely with the data's σ. The variance uses 23 bits at σ ≈ 2.2×10⁻³ and 59 bits at σ ≈ 570. y is the reverse, 50 bits and 32 bits. Within one data set, the sum of the two operands' bit counts is nearly constant (var·y ≈ σ), and both are never large at the same time. 74×74 is the width needed to cover every σ within the declaration; every data set uses only part of one side. **While it stays fixed-point, the product cannot be narrowed much.**
+    - **Multiplying only mantissas**: Q's values were kept in fixed point with 40 fraction bits, and only each product's operands were truncated to the top M bits before multiplying (truncation toward 0; the form in which an M-bit multiplier sees mantissas). The verdict divergence was 0 items on all 6 data sets (σ ≈ 2.2×10⁻³–570, including the warm-up step) for M = 24 and above. At M = 18, every data set diverged by 16–44 items, and there was 1 extra detection.
+    - This changes the definition of the circuit's computation (the model copies the same truncation).
+    - **Built and measured with M = 30 (2026-12-11)**: verdict divergence 0 items on all 9 data sets, σ error unchanged (compared with f64). The circuit matched the M = 30 model bit for bit. With and without truncation, Q differs at 5,003 of 5,004 places, so this test distinguishes the truncation. Multipliers went from 28 → 4, but **the frequency fell from 31.4 → 13.6 MHz (13.6 / 13.4 / 13.7 for seeds 1–3).** The slowest path was 73.1 ns (of which routing 50.5 ns): a leading-zero counter, a 74-bit shifter, a 30×30 product and a 148-bit shifter (including the floor correction) in series in one clock. As expected, the shifters ate what narrowing the product saved, and routing actually grew longer.
+    - **Reverted (Decided, 2026-12-11)**: reverted to the 74×74 version (31.4 MHz), and the model back to no truncation. `tsfixed --mant M` is kept for measuring. Three things are kept from this measurement.
+      - **The area benefit**: multipliers go from 28 → 4. When area becomes tight (especially in an ASIC, where the multiplier count matters), this is material for considering a split-step form or (c) below.
+      - **Less logic does not necessarily mean shorter routing**: 50.5 ns of the 73.1 ns was routing. Even if narrowing the product reduces logic, routing can grow longer when shifters line up before and after it. Kept as a pattern that will come up again further on in F-3.
+      - **(c) Holding Q as mantissa and exponent from the start**: what made it slow this time was normalizing (counting leading zeros and shifting) at every product. If Q's values were held as mantissa and exponent from the start, the per-product normalization would not be needed, and the result could be different. However, it is a large change to Q's representation, so it is considered separately.
+    - **Speed (Decided, 2026-12-12): on hold until a requirement appears.** Optimizing without a target speed means working without a criterion to measure against. Whether 31.4 MHz is slow is known only once it is decided who will use it. (c) above is also kept as an option for when a speed requirement appears.
+- **Measurement 16: tsdetect end to end as a circuit** (2026-12-11, `hw/bsv/TsDetect.bsv`). Q (Measurement 15), M's lane and the epoch control were connected.
+  - **The weight of a boundary is set by what View reads, not by E**: tsdetect's View is only Q's alarm and does not read M (later it came to read only M's item count, for the item-count limit; the control counts items itself, so the structure below is unchanged). So the lane does not need to be drained at a boundary, and the lane keeps flowing regardless of epochs (M is associative, so the sum is the same wherever it is split). Q computes one item to completion before accepting the next, so at a boundary Q is already empty. All a boundary has to do is read the alarm's 1 bit. **The boundary stall is exactly 1 clock per 4 items** (500,000 boundaries over 2 million items; of each 11-clock wait, 1 clock belongs to the boundary). That is 0.25 clocks of the 11.25 clocks per item, 2.2% of the total. The boundary was heavy in zscreen because View reads M, so the lane had to be drained and the computation took 192 clocks, not because E was small in itself (DESIGN-7).
+  - **M's lane**: zscreen's lane (ZScreenLane) is used, given a View that passes nothing and records nothing (bounds ±NO_BOUND, 1/var 0). The item count and limb sums the lane outputs become n, S and SS of tsdetect's M. The verdict is View's alarm, and the alarmed-item count is kept on the control side by counting items entered under an alarm. zscreen's pass-decision and record ρ circuits run idle, and their area is wasted (until a tsdetect lane is written separately). The lane's segment switches every SEG items (default 2²⁰; the lane's M holds up to 2²¹).
+  - **What it is checked against**: the circuit model (`src/workloads/tsdetect_circuit.rs`). This is a BSS program that writes tsdetect's Q in the same integer formulas as the circuit and does the same computation as `tsfixed` (constant divisions were caught by the INV-6 check, so they were written as shifts). **The check has three steps, but their content differs from zscreen's** ([bpu.md](bpu.md) 12). (1) M's n, S and SS match f64 tsdetect (`tests/circuit.rs`). (2) The verdicts, the alarmed-item count and Q match this model. (3) The verdict divergence between the model and f64 tsdetect was 0 items on the 9 data sets, and the detection counts and alarmed-item counts were also the same (`tscircuit`, on the E = 4 engine).
+  - **Match**: `tscircuit --trace` writes the input and the expected values (verdict sequence, M, Q) from the model and compares them with the Verilator circuit. On 9 data sets (13.18 million items in total), **all matched bit for bit.** A build with the lane segment lowered to 1,000 items (`SEG=1000`) also matched on 3 data sets (exercising segment switching).
+  - **Checked by injecting faults (4 kinds)**: not reading the alarm at a boundary, making the next epoch's length min(n + 1, E), not counting an epoch's first item in the alarmed-item count, and using the live Q's alarm for the verdict (instead of the frozen View). All 4 were caught.
+  - **Clocks**: 11.25 clocks per item (Q's 11, plus 1 per 4 items for the boundary). 22,500,206 clocks for 2 million items.
+  - **Storage elements and speed** (ECP5-85k, the whole design wrapped in a 32-bit port. `TS=1 hw/pnr.sh`): FF 7,358 (8%), logic 20%, multipliers 50 (32%), EBR 5. **30.1 MHz**, about 2.68 million items/s. The slowest path is Q's 74×74 product (33.2 ns, of which routing 23.2 ns), about the same as Q alone (31.4 MHz). The idle circuits of the borrowed zscreen lane (pass decision 321 FF, the two record circuits 2,027 FF and 16 multipliers) take area without being used. **This usage includes parts tsdetect does not use** (16 of the 50 multipliers, about 2,350 of the FFs). Do not read this as the area tsdetect actually needs on ECP5.
+  - **Dedicated lane (Decided, 2026-12-11)**: decide after looking at area. It does not affect speed (Q is the bottleneck).
+  - **Item-count limit (Decided, 2026-12-11)**: as in zscreen, it is declared and stopped with `admits` ([bpu.md](bpu.md) 3.6). MAX_N = 2³¹ − 1 − E. At a boundary, if the count kept by the control exceeds the limit, the circuit combines the lane's last segment, stops and raises `refused`. In a build with the limit lowered to 1,000 items (`TS_MAX_N=1000`, `tscircuit --limit 1000`), 10 cases with item counts 999–3,000 matched the model (stopping at the boundary at the 1,004th item). At first, only the case where the last item falls on the boundary that just exceeds the limit (1,004 items) disagreed. The circuit's `finish` was acting before that boundary; as in zscreen, it was changed to accept `finish` only after the boundary is done. A fault shifting the limit by 1 was caught. Below the limit, tsdetect's CLI output is unchanged byte for byte.
+- **Measurement 17: topk end to end as a circuit** (2026-12-11, `hw/bsv/TopK.bsv`).
+  - **Shape**: M is the top K = 32 values themselves, held in registers in descending order. An item is inserted in 1 clock: it is compared in parallel with the 32, and those smaller than it are shifted down by one (32 comparators). Combining top-K sets is a sort, and ρ has no sort, so it was written in Bluespec (the F-2 decision). Since the top K is the top K of the union, inserting every item in a single lane gives M for the whole stream, with no need to split into segments and add them up. View is the K-th value (none while there are fewer than K; everything passes). Q is empty. The item count n is only counted and is read by neither View nor the verdict, so it is held in 64 bits as in Rust, and no item-count limit is declared.
+  - **The check has one step**: M (top 32, the number filled, the item count) and the verdicts are all integers, so no fixed-point model is needed. The circuit is compared against Rust's topk itself (`topkcircuit --trace`). On 7 data sets (i.i.d. 1 million items, rising trend 1 million items, runs of the same value, both ends of the value range, fewer than 32 items, descending, 31 items crossing a boundary), **all matched bit for bit.**
+  - **Checked by injecting faults (5 kinds)**: making the verdict `>=` and making the next epoch's length min(n + 1, E) were caught. The remaining 3 are unobservable in principle. Inserting equal values earlier does not change the order, since M holds only values. For the 2 that shift the fill-count tests (making View's "are K present" true at 31; shifting "is the slot above empty" by one in insertion), an empty slot holds the 33-bit minimum (−2³²) and inputs are −2³¹ or more, so the input always wins whether or not it is compared. The emptiness check has no actual effect.
+  - **Boundary stall**: exactly 1 clock per boundary (15,630 clocks for 1 million items, every 64 items, 1.5% of the total). View reads M's contents (the K-th value), but the lane updates M in 1 clock, so draining takes only 1 clock.
+  - **Storage elements and speed** (ECP5-85k, the whole design wrapped in a 32-bit port. `TOPK=1 hw/pnr.sh`): FF 1,192, exactly matching the declared registers (top 32 1,056 + number filled 6 + item count 64 + View 34 + control 32). Multipliers 0, logic 7%. **113–118 MHz** (117.5 / 115.5 / 112.8 for seeds 1–3). 1 clock per item, about 110 million items/s. The slowest path is from the insertion comparison to the write enable of the top 32 (8.9 ns). ρ's grade takes around n² clocks to rank a row of length n (as rhoc describes; not measured in BPU), so the comparator-array form taking 1 clock per item agrees with F-2's judgment not to put this on ρ.
+- **Measurement 18: aggregate end to end as a circuit** (2026-12-11, `hw/bsv/Aggregate.bsv`).
+  - **Shape**: Q and View are both empty and every verdict is Drop, so the circuit is only M's lane. M is a 64-key table, 352 bits per row (count 64, sum 96, sum of squares 126, min 33, max 33). An item reads its key's row, adds to it and writes it back. The widths were chosen to hold values exactly up to the count Rust's u64 can count (|s| ≤ n·2³¹ < 2⁹⁵, ss ≤ n·2⁶² < 2¹²⁶). Whether a key has been seen is held in registers outside the table, 1 bit per key, so the table needs no initial values. fx² is computed one step earlier (4 multipliers). The mean and standard deviation are computed from M at the end by `finalize`, outside the circuit.
+  - **No epoch control was placed**: because no processing depends on epoch boundaries. The boundary stall is 0 clocks, but this is by construction, not a measured value. In DESIGN-7's conclusion (boundary weight = time to drain the lane + time to compute View), this is the extreme where both are 0.
+  - **The check has one step**: the expectation was two steps (comparing fractions such as the mean against a fixed-point model), but M is all integers, and fractions appeared only in finalize. The circuit's M is compared directly with the M of Rust's aggregate (`aggcircuit --trace`). 10 data sets, 507,611 items in total:
+    - i.i.d. 200,000 items
+    - Skewed keys 100,000 items
+    - A single key only
+    - Runs of 1–4 items with the same key
+    - 2 keys alternating
+    - Both ends of the value range (including ±2³¹)
+    - 10 items, 1 item, 0 items
+    - 64 keys in order
 
-    下の 3 つの作りのどれでも、ホストが毎クロック入れる場合と、ときどき 1 クロック休む場合（テストベンチの `--gaps`）の両方で、**すべてビット単位で一致した。**
-  - **M の置き場所を 3 通り作った**（OPEN-1）:
-    - **レジスタ**（`AGG_FF=1`）: 行の読み書きが同じクロックで済むので、古い行を読むことがない。
-    - **EBR・転送**（既定）: EBR は、読むのに 1 クロック遅れる。項目の行を読むクロックの端は、1 つ前の項目の行を書く端と同じなので、キーが同じなら書く前の行を読んでしまう。そこで、直前に書いた行をレジスタに残し、キーが一致すればそれを使う。
-    - **EBR・待つ**（`AGG_STALL=1`）: キーが同じ項目を 1 クロック待たせ、書いた後に読む。
-  - **配置配線**（ECP5-85k、32 ビットのポートで包んだ全体、階層を平らにして。`AGG=1 hw/pnr.sh`）:
+    In every one of the 3 builds below, both when the host inputs on every clock and when it occasionally pauses for 1 clock (the testbench's `--gaps`), **all matched bit for bit.**
+  - **Three placements of M were built** (OPEN-1):
+    - **Registers** (`AGG_FF=1`): a row's read and write complete in the same clock, so a stale row is never read.
+    - **EBR, forwarding** (default): EBR reads with 1 clock of delay. The clock edge that reads an item's row is the same edge that writes the previous item's row, so if the key is the same, the row is read before it is written. So the row just written is kept in a register, and it is used if the key matches.
+    - **EBR, waiting** (`AGG_STALL=1`): an item with the same key is made to wait 1 clock and reads after the write.
+  - **Place and route** (ECP5-85k, the whole design wrapped in a 32-bit port, hierarchy flattened. `AGG=1 hw/pnr.sh`):
 
-    | 作り | FF | 論理 | EBR | 乗算器 | 周波数 | 1 件のクロック数 |
+    | Build | FF | Logic | EBR | Multipliers | Frequency | Clocks per item |
     |---|---|---|---|---|---|---|
-    | EBR・転送 | 1,279（1%） | 2,340（2%） | 10 | 4 | 59.7 MHz | 1（データによらない） |
-    | EBR・待つ | 920（1%） | 1,718（2%） | 10 | 4 | 64.0 MHz | 1.015（i.i.d.）〜 2.0（同じキーだけ） |
-    | レジスタ | 23,088（27%） | 34,063（40%） | 0 | 4 | 3 回試して配線が収束しなかった（下） | 1 |
+    | EBR, forwarding | 1,279 (1%) | 2,340 (2%) | 10 | 4 | 59.7 MHz | 1 (independent of data) |
+    | EBR, waiting | 920 (1%) | 1,718 (2%) | 10 | 4 | 64.0 MHz | 1.015 (i.i.d.) to 2.0 (single key only) |
+    | Registers | 23,088 (27%) | 34,063 (40%) | 0 | 4 | routing did not converge in 3 attempts (below) | 1 |
 
-  - **EBR の個数は、容量ではなく行の幅で決まった。**
-    - M は 2,816 B で、容量だけなら EBR 2 個（1 個 2,304 B）に収まる。
-    - 実際には 10 個使った。EBR 1 個の幅は 36 ビットまで（読むだけのポートと書くだけのポートの組の場合）で、深さは 512 行のうち 64 行しか使わない。個数は ⌈352 / 36⌉ = 10 で決まった。
-    - 階層を分けたまま合成すると、bsc の BRAM2 のポート A が書くこともあると見なされる。その場合は 1 個 18 ビット幅で、20 個になった。`hw/pnr.sh` は、aggregate では階層を平らにする。
-  - **FF の内訳**:
-    - 階層を分けた合成では、宣言したレジスタとちょうど一致する。転送版の 567 は、見たか 64、段 1 が 40、段 2 が 103、読み出し 1、転送の行 359 の和である。待つ版は 208 で、転送の行が無い。
-    - 平らにすると、両版とも 712 増える。そのうち 352 は、書き込む行を持っている。yosys が EBR の読み書きの衝突を扱うために足したものだと見ているが、確かめていない。
-  - **最も遅い経路**: EBR の出力の遅れ（5.8 ns）から、転送の選択と 126 ビットの加算を通り、転送の行のレジスタまで。転送版で 16.7 ns（うち論理 11.8 ns）。
-  - **待つ版のクロック数**は、同じキーが続く割合で決まる：
+  - **The EBR count was set by row width, not by capacity.**
+    - M is 2,816 B; by capacity alone it would fit in 2 EBRs (2,304 B each).
+    - In practice 10 were used. One EBR is at most 36 bits wide (with a pair of a read-only port and a write-only port), and only 64 of its 512 rows of depth are used. The count was set by ⌈352 / 36⌉ = 10.
+    - When synthesized with the hierarchy kept, port A of bsc's BRAM2 is treated as possibly writing too. In that case each is 18 bits wide, and it took 20. `hw/pnr.sh` flattens the hierarchy for aggregate.
+  - **FF breakdown**:
+    - In synthesis with the hierarchy kept, it exactly matches the declared registers. The forwarding version's 567 is the sum of seen 64, step 1 40, step 2 103, read-out 1 and forwarded row 359. The waiting version is 208, with no forwarded row.
+    - When flattened, both versions grow by 712. Of those, 352 hold the row being written. We take these to have been added by yosys to handle EBR read/write collisions, but this is not verified.
+  - **Slowest path**: from the EBR output delay (5.8 ns), through the forwarding select and the 126-bit add, to the forwarded-row register. 16.7 ns in the forwarding version (of which logic 11.8 ns).
+  - **The waiting version's clocks per item** are set by the fraction of consecutive same keys:
     - i.i.d. 1.015
-    - 偏ったキー 1.155
-    - 両端のデータ 1.25
-    - 1〜4 件続く 1.67
-    - 同じキーだけ 2.0（最悪）
-    - 2 キー交互と 64 キーを順に 1.0
-  - **既定は転送版にした（2026-12-11）。** 1 件 1 クロックで、最悪の時間が件数だけで決まるためである。待つ版は最悪 2 倍で、その最悪に近づくかどうかはデータで決まる。ただし待つ版のほうが小さく（FF 920 対 1,279、論理 1,718 対 2,340）、周波数も少し高い（64.0 対 59.7 MHz）ので、面積が厳しい場面では選択肢になる。
-  - **レジスタ版**:
-    - 配置まではできた（FF 27%、論理 40%）。
-    - 目標 100 MHz では、配線を 2 時間 25 分続けても混雑（同じ配線を取り合う箇所の数）が 1.6〜1.8 万から減らなくなったので、止めた。17.5 万から始まり、1 時間半ほどで 2.5 万まで下がったところで頭打ちになっていた。
-    - 352 ビットの行を 64 行から 1 つ選ぶ回路が、配線を食っていると見ている（見立て）。
-    - 目標 50 MHz・seed 1 の試行（2026-12-11）: 1 回目と、反復ごとに同じ数字をたどった（10.1 万回で 164,463、20.1 万回で 153,953、30.1 万回で 137,877。72.6 万回で止めた）。この設定では周波数の目標が配置にも配線にも効いておらず、別の試行には数えない。
-    - 目標 50 MHz・seed 2（配置を変えた。配線器は同じ router1）: 2 時間で打ち切った。混雑は 17.5 万から 87.5 万回で 2.15 万まで下がったが、千回あたりの時間が 3 秒から 18 秒に伸びていて、1 回目と同じく頭打ちに近づいていた。
-    - 目標 50 MHz・seed 1・router2（配線器を変えた）: 2 時間で打ち切った。混雑は 1 回目の反復で 10.3 万、6〜11 回目で 4.5 万まで下がり、その後は増えて 22 回目で 6.6 万だった。
-    - **まとめ: 配置と配線器を変えて 3 回試し、どれも収束しなかった。** これは配線できないことの証明ではない。試していないもの：
-      - 他の seed（試したのは 1 と 2 だけ）。
-      - nextpnr 以外の配線器（Lattice Diamond など）。
-      - 2 時間（1 回目は 2 時間 25 分）より長い時間。
-      - 配置器の選び直しや、手での配置の指定。
-      - 64 行から 1 行を選ぶ回路を段に分けるなど、回路の側を変えること。
-    - 打ち切ったときに nextpnr が出す最大周波数（28.6 MHz、28.5 MHz）は、配線が終わっていない見積もりなので、結果として扱わない。
-  - **誤りを入れて確かめた（12 通り）**。
-    - **捕まったもの**:
-      - 転送を外す。
-      - 待たない。
-      - 待つ条件から「段 2 に項目があるか」を外す。出力の違いではなく、回路が止まる形で捕まった。段 2 が空でも、古い k2 と一致すると待ち続ける。
-      - 初めてのキーの扱いを壊す（転送版・レジスタ版の 2 通り）。
-      - 見たかのビットを立てない。
-      - 和の符号拡張をゼロ拡張にする。
-      - 最小を最大にする。
-      - 二乗和を 64 ビットに切る。
-      - 二乗を 31 ビットに切る。捕まえたのは、±2³¹ を含む両端のデータだけだった。
-    - **捕まらなかったもの（2 通り）**:
-      - 転送の条件から「直前のクロックに書いたか」（lastV）を外す。これは原理的に見分けられない。lastS はいつも「lastK に最後に書いた行」で、そのキーに後で書けば両方とも更新される。だから、キーが一致すればいつ転送しても正しい。まだ一度も書いていない間は、キーを見ていないので、読んだ行は使われない。lastV は効いていない、冗長な条件である（残してある）。
-      - 和を 64 ビットに切る。これは試していない範囲にある（下）。
-  - **試していない範囲**: データが届いたのは、1 キーの件数 25,172（2¹⁴·⁶）、|和| 2⁴³·¹、二乗和 2⁷⁶·⁴ までである。回路は和を 96 ビット、二乗和を 126 ビット、件数を 64 ビットで持つが、それぞれの上の範囲は試していない（和が 2⁶³ を超えるには、1 キーに約 43 億件が要る）。この範囲を安全だとは読まないこと。
-- **実測 19: tsdetect に σ の宣言の検出を入れた**（2026-12-12、`hw/bsv/TsQ.bsv`、`hw/bsv/TsDetect.bsv`。決定は [bpu.md](bpu.md) 3.6）。
-  - **形**: Q に 1 ビット `low` を足した。要素を受け取るとき、立ち上がりの 256 件の後で、読む分散（31.40）の 2⁻¹⁶ 以上の 47 ビットがすべて 0 なら立て、下ろさない。境界は、件数の上限と同じ経路で止まり、`refused` が理由（1: 件数、2: σ）を返す。ソフトでは `Bss::admits` が `Result<(), Breach>` を返し、`Refused` が理由を持つ（[bss.md](bss.md) 2.3）。
-  - **照合**:
-    - 回路とモデルは、44 本のデータで判定・止まる位置と理由・M・Q（`low` を含む）がビット単位で一致した。内訳は、実測 16 までの 11 本、σ を 2⁻⁸ の 1.0、1.02、1.05、1.1、1.2、1.5 倍にした正規分布の 100 万件を各 5 本、下の誤りを捕まえるために作った 3 本。σ で止まったのは 26 本、最後まで通ったのは 18 本。
-    - Q 単体（`tsfixed --trace`）でも 4 本で一致した（`low` が立った後も Q は回り続け、下りないことをここで見た）。
-    - 件数の上限を 1,000 件に下げたビルドで、件数で止まるとき理由が 1 になり、1,004 件目の境界で止まることも一致した。件数と σ を同じ境界で同時に破る場合は試していない（ソフトも回路も件数を先に名指す）。
-    - **モデルと f64 の止まる境界**: 44 本すべてで同じだった。2 つの分散の差は、σ が 2⁻⁸ 付近のデータで最大 2.5×10⁻¹⁰（尺度の大きいデータでは差が 1.2×10⁻⁶ まで開くが、分散は 2⁻¹⁶ から遠い）。f64 の分散が 2⁻¹⁶ に最も近づいたのは 1.1×10⁻⁹（σ 1.05 倍の 1 本）で、差の幅の内側には入っていない。ずれないことの証明ではない。
-    - 止まる前の判定は、44 本すべてでモデルと f64 が一致した。
-  - **入力の σ の余裕**: σ が 2⁻⁸ の 1.0〜1.1 倍のデータは 20 本すべてが途中で止まった（1.0 倍は 260〜972 件、1.1 倍は 956〜28,540 件）。1.2 倍と 1.5 倍の 10 本は 100 万件を通った。
-  - **誤りを入れて確かめた（7 通り、すべて捕まった）**: 
-    - 立ち上がりの区間を数える、閾値を 2⁻¹⁵ と 2⁻¹⁷ にずらす、境界で `low` を見ない、理由のコードを入れ替える、の 5 通りは、最初のデータで捕まった。
-    - 印を下ろす形にする（その件の比較だけにする）誤りは、最初の 6 本では捕まらなかった。違いが出るのは、エポックの途中で分散が下回り、同じエポックの最後の件までに戻った場合だけで、その 6 本では起きていなかった。σ = 2⁻⁸ の 3,000 件を 60 本作り、`tsfixed` の Q の列から、その場面がある 7 本を探した。そのうち 2 本（下回った最初の境界 360 と 352 に対し、下ろす形は 512 と 356）を足すと捕まった。
-    - 立ち上がりを 255 件にする誤りも、最初は捕まらなかった。違いが出るのは、255 件目ですでに分散が下回っている場合だけである。同じ値だけのデータ（分散はずっと 0）を足すと、260 件目ではなく 256 件目で止まり、捕まった。
-  - **クロック**: 変わらない。200 万件で 22,500,206 クロック（実測 16 と同じ）。
-  - **記憶素子と速さ**（`TS=1 hw/pnr.sh`、変更前の HEAD を同じ日に同じ手順で作り直して比べた）:
-    - FF は 7,396 → 7,399 で、ちょうど 3 増えた。モジュールごとに見ると、Q が 757 → 758（`low`）、制御が 311 → 313（理由の 2 ビット）で、ほかは同じ。
-    - 実測 16 の記録 7,358 との差（約 40）は、この変更から来たものではない。変更前の HEAD でも 7,396 だった。差は、実測 16 の配置配線の後に入った変更（件数の上限など）から来たと見ているが、確かめていない（見立て）。
-    - 周波数は seed 1〜3 で 29.56 / 31.37 / 31.04 MHz。変更前は seed 1 で 28.75 MHz。最も遅い経路は前と同じ Q の積で、NOR の枝ではない。違いは配置の揺れの範囲で、速さは変わらないと読む。
-  - **runs のデータ**: 実測 16 の照合に使っていた runs（同じ値が 2,582 件続く区間を含む）は、f64 でも分散が 2⁻¹⁶ を下回り、今は 12,192 件目で止まる。CLI は「12192 件の後で σ の宣言を下回った」と出して、終了コード 1 で終わる。宣言の範囲の普通のデータ（ts、100 万件）では、CLI の出力はバイト単位で変わらない。
-- **実測 20: tsdetect の入力の σ に要る余裕**（2026-12-12、`bench/sigmargin.rs`。表と読み方は [bpu.md](bpu.md) 3.6）。
-  - **測り方**: 平均 10、σ = m·2⁻⁸ の正規分布（xorshift64* と Box–Muller、シードごとに別の流れ）を、tsdetect の Q（f64）に 1 件ずつ流し、`low` が立った件数を記録した。m は 1.0〜1.5 の 9 通り、各 400 本、1 億件まで（計 約 2×10¹¹ 件）。回路とモデルは f64 と同じ境界で止まる（実測 19。ずれうる幅は 2.5×10⁻¹⁰）ので、表は回路にもそのまま当てはまると読むが、回路では測っていない。
-  - **式を 3 回作り直した。外れた 2 つと、その理由**:
-    1. **閾値を下に横切る回数**（Rice の数え方に、1 件の歩幅の分布を入れたもの）: 実測の 2〜5 倍。分散は閾値の近くで、α·v 程度の歩幅で何度も上下するので、1 回の落ち込みを何度も数えていた。止まるのは最初に横切ったときだけである。
-    2. **平均と分散を合わせたガンマ分布で、最初に届く速さの漸近式 α·(μ − u)·f(u)**: 実測の 1.7〜2.3 倍。分散の本当の分布（重み付きのカイ二乗の和）は、そのガンマ分布より右に偏っていて、左の裾が薄い。深く下がるほど多く見積もった。
-    3. **3 次のキュムラントまで合わせたずらしたガンマ分布で、拡散が最初に届くまでの平均時間を積分（Siegert の式）**: 1.10 倍で 1.25 倍、1.15 倍で 1.25 倍に近づいた。ただし、ずらした位置より下に値を持てないので、深い裾（1.3 倍で 10⁻¹⁷/件）を軽く見すぎる疑いがあった。
-    - そこで分布を、累積母関数を正確に使う鞍点近似に替え、無流束の条件から拡散係数を決めて同じ積分をした（いまの式）。1.25 倍の予測は 2.9×10⁻¹³ から 5.2×10⁻¹³/件に変わっただけだった。下の 1.25 倍の 1 本は、裾の近似の粗さでは説明できない。
-  - **式と実測の比（いまの式 ÷ 実測から逆算した 1 件あたりの速さ）**: 1.10 倍 1.27（142/400 から）、1.15 倍 1.34（139/400）、1.20 倍 1.73（1 億件の 25/400。1,000 万件の 6/400 からは 0.74 だが、6 本の数え上げの誤差の範囲）、1.25 倍 約 0.02（1 本だけ。式では、400 本のうち 1 本でも止まる確率は約 2.1%）。**比は一定でない。** 1.20 倍までは深くなるほど式が止まりやすい側に離れ、1.25 倍の 1 本はそれに逆らう。この 1 本だけでは、偶然か、式が見落としている仕組みかを区別できない。区別するには 1.25 倍で約 10¹² 件以上を流す必要があり（式の速さで期待値 1 本に届く量）、測っていない。
-  - **1.25 倍で止まった 1 本**（シード 172、89,762,091 件目）: `--replay` で再生した。分散は平均（下限の 1.56 倍）のまわりを揺れていて、止まる約 200 件前に下限の 1.35 倍、そこから 0.99 倍まで下がった。分散の平均の 0.64 倍、揺れ（√α）で約 6 段下にあたる。直前の約 200 件に警報はない。入力が平均の近くに偏った区間で、正規分布の揺らぎの範囲の出来事に見える（見立て）。
-  - **式が無視しているもの**: 立ち上がり直後からの過渡（分散は定常より広い 256 件の分散から始まる）、平均を通じた d の相関、歩幅が拡散ではなく跳びであること、警報（分散を凍結する）。
-  - **測定の副産物（確かめていない）**: 正規分布の雑音だけでも、tsdetect は数千件ごとに警報を立てていた（再生した区間で、約 2,000〜4,000 件ごと）。`tsdetect.rs` の H = 8 の注釈は「まれにする」と書いている。どれくらいの頻度を「まれ」と見込んでいたのかとの突き合わせはしていない。
-    - **突き合わせ待ち（2026-12-12 追記）**: いつか突き合わせる。tsdetect の検出性能そのものに関わるので、今は直さず、ここに残す。
-      - 手がかり 1: `tsdetect.rs` の注釈は「h = 5 なら雑音だけで約 465 件ごと（両側）、h = 8 でまれにする」と書くが、h = 8 での件数は書いていない。
-      - 手がかり 2: F-2 のころに「100 万件あたり約 70 回の誤報」と記録したはず、という指摘があった（約 14,000 件ごと）。このリポジトリの spec・注釈・コミットの見出しを探したが、その記録は見つからなかった。見つからないことは、記録がなかったことを意味しない。
-      - 見立て（確かめていない）: K = 0.5、h = 8 の CUSUM を真の σ で動かした場合の Siegmund 近似は、両側でおよそ 1 万件ごと。実測 20 で見た 2,000〜4,000 件ごとは、それより数倍多い。差の候補は、σ が真値でなく EWMA の推定であること（実測 20 の条件は σ_min の 1.1〜1.5 倍で、推定の揺れを含む）、解除の閾値 L、測っている対象（警報の立ち上がり回数か、警報中の件数か）の違い。どれかは区別していない。
-    - **突き合わせの結果（2026-12-12、実測 21）**: 「2,000〜4,000 件ごと」は誤りだった。tsdetect の誤報は約 13,000 件に 1 回（100 万件あたり 76 回）で、上の「約 70 回」とほぼ合う。読み違えた理由は、シード 172 の最後の 100 万件を数え直すとわかる。警報の立ち上がりは 93 回（約 10,800 件に 1 回）だったが、止まる直前の 3 回だけが約 2,000 件の間隔で並んでいて、その並びを全体の頻度と読んだ。上に挙げた差の候補 3 つは、どれも原因ではなかった。
+    - Skewed keys 1.155
+    - Both-ends data 1.25
+    - Runs of 1–4 1.67
+    - Single key only 2.0 (worst)
+    - 2 keys alternating and 64 keys in order 1.0
+  - **The forwarding version was made the default (2026-12-11).** This is because at 1 clock per item, the worst-case time is set by the item count alone. The waiting version is at worst 2×, and whether it approaches that worst case depends on the data. However, the waiting version is smaller (FF 920 vs 1,279, logic 1,718 vs 2,340) and its frequency is slightly higher (64.0 vs 59.7 MHz), so it is an option where area is tight.
+  - **Register version**:
+    - Placement completed (FF 27%, logic 40%).
+    - At a 100 MHz target, after 2 h 25 min of routing the congestion (the number of places competing for the same routing) stopped falling below 16,000–18,000, so it was stopped. It started at 175,000 and had plateaued after falling to 25,000 in about an hour and a half.
+    - The circuit that selects one 352-bit row out of 64 is thought to be eating the routing (conjecture).
+    - 50 MHz target, seed 1 attempt (2026-12-11): it followed the same numbers as the first attempt, iteration by iteration (164,463 at 101,000 iterations, 153,953 at 201,000, 137,877 at 301,000; stopped at 726,000). In this setup the frequency target affected neither placement nor routing, so it is not counted as a separate attempt.
+    - 50 MHz target, seed 2 (placement changed; the same router, router1): cut off at 2 hours. Congestion fell from 175,000 to 21,500 at 875,000 iterations, but the time per thousand iterations had grown from 3 s to 18 s, and as in the first attempt it was approaching a plateau.
+    - 50 MHz target, seed 1, router2 (router changed): cut off at 2 hours. Congestion fell to 103,000 on the first iteration and to 45,000 at iterations 6–11, then rose to 66,000 at iteration 22.
+    - **Summary: 3 attempts with different placement and router, none converged.** This is not a proof that it cannot be routed. Not tried:
+      - Other seeds (only 1 and 2 were tried).
+      - Routers other than nextpnr (Lattice Diamond, etc.).
+      - Longer than 2 hours (2 h 25 min for the first attempt).
+      - Choosing a different placer, or specifying placement by hand.
+      - Changing the circuit side, such as splitting the circuit that selects 1 row out of 64 into steps.
+    - The maximum frequencies nextpnr reports when cut off (28.6 MHz, 28.5 MHz) are estimates with routing unfinished, so they are not treated as results.
+  - **Checked by injecting faults (12 kinds)**.
+    - **Caught**:
+      - Removing forwarding.
+      - Not waiting.
+      - Removing "is there an item in step 2" from the wait condition. It was caught not by a difference in output but by the circuit stopping: even when step 2 is empty, it keeps waiting if the key matches the stale k2.
+      - Breaking the handling of first-seen keys (2 kinds: forwarding version and register version).
+      - Not setting the seen bit.
+      - Making the sum's sign extension a zero extension.
+      - Making min into max.
+      - Truncating the sum of squares to 64 bits.
+      - Truncating the square to 31 bits. Only the both-ends data, which includes ±2³¹, caught it.
+    - **Not caught (2 kinds)**:
+      - Removing "was it written on the previous clock" (lastV) from the forwarding condition. This is indistinguishable in principle. lastS is always "the row last written to lastK", and if that key is written later, both are updated. So forwarding whenever the key matches is always correct. Before anything has been written, the key has not been seen, so the row read is not used. lastV is an ineffective, redundant condition (it is kept).
+      - Truncating the sum to 64 bits. This lies in the untested range (below).
+  - **Untested range**: the data reached at most 25,172 items for one key (2¹⁴·⁶), |sum| 2⁴³·¹ and sum of squares 2⁷⁶·⁴. The circuit holds the sum in 96 bits, the sum of squares in 126 bits and the item count in 64 bits, but the upper range of each is untested (for the sum to exceed 2⁶³, one key needs about 4.3 billion items). Do not read this range as safe.
+- **Measurement 19: Added detection of the σ declaration to tsdetect** (2026-12-12, `hw/bsv/TsQ.bsv`, `hw/bsv/TsDetect.bsv`. Decided in [bpu.md](bpu.md) 3.6).
+  - **Shape**: Added a 1-bit `low` to Q. When it receives an element, after the 256 items of warm-up, it sets `low` if the 47 bits at 2⁻¹⁶ and above of the variance it reads (31.40) are all 0, and never clears it. At the boundary, it stops through the same path as the item-count limit, and `refused` returns the reason (1: item count, 2: σ). In software, `Bss::admits` returns `Result<(), Breach>`, and `Refused` carries the reason ([bss.md](bss.md) 2.3).
+  - **Check**:
+    - The circuit and the model matched bit for bit on 44 data sets in verdicts, stop position and reason, M, and Q (including `low`). The breakdown: the 11 sets up to Measurement 16, 5 sets each of 1,000,000 normally distributed items with σ at 1.0, 1.02, 1.05, 1.1, 1.2, and 1.5 times 2⁻⁸, and 3 sets made to catch the faults below. 26 sets stopped on σ, and 18 ran to the end.
+    - Q alone (`tsfixed --trace`) also matched on 4 sets (this is where we saw that Q keeps running after `low` is set, and that `low` does not clear).
+    - In a build with the item-count limit lowered to 1,000 items, it also matched that when stopping on item count the reason is 1, and that it stops at the boundary of the 1,004th item. The case where item count and σ are breached simultaneously at the same boundary was not tried (both software and circuit name the item count first).
+    - **Stop boundary of the model vs. f64**: Same in all 44 sets. The difference between the two variances is at most 2.5×10⁻¹⁰ on data with σ near 2⁻⁸ (on data with a larger scale the difference widens to 1.2×10⁻⁶, but the variance is far from 2⁻¹⁶). The closest the f64 variance came to 2⁻¹⁶ was 1.1×10⁻⁹ (one set at σ 1.05 times), which is not inside the width of the difference. This is not a proof that they never diverge.
+    - The verdicts before the stop matched between the model and f64 in all 44 sets.
+  - **Margin in the input σ**: All 20 sets of data with σ at 1.0 to 1.1 times 2⁻⁸ stopped partway (1.0 times at 260 to 972 items, 1.1 times at 956 to 28,540 items). The 10 sets at 1.2 and 1.5 times passed 1,000,000 items.
+  - **Checked by injecting faults (7 mutations, all caught)**:
+    - Five mutations (counting the warm-up segment, shifting the threshold to 2⁻¹⁵ and to 2⁻¹⁷, not looking at `low` at the boundary, and swapping the reason codes) were caught by the first data set.
+    - The mutation that makes the flag clear (comparing only that item) was not caught by the first 6 sets. A difference appears only when the variance falls below in the middle of an epoch and recovers by the last item of the same epoch, which did not happen in those 6 sets. We made 60 sets of 3,000 items at σ = 2⁻⁸ and, from `tsfixed`'s Q sequence, found the 7 sets that contain that situation. Adding 2 of them (first boundary where it fell below at 360 and 352, versus 512 and 356 for the clearing form) caught it.
+    - The mutation that makes warm-up 255 items was also not caught at first. A difference appears only when the variance has already fallen below at the 255th item. Adding data of a single repeated value (variance always 0) made it stop at the 256th item instead of the 260th, and it was caught.
+  - **Clocks**: Unchanged. 22,500,206 clocks for 2,000,000 items (same as Measurement 16).
+  - **Storage elements and speed** (`TS=1 hw/pnr.sh`; compared against the pre-change HEAD rebuilt on the same day with the same procedure):
+    - FFs went 7,396 → 7,399, exactly 3 more. By module, Q went 757 → 758 (`low`) and control 311 → 313 (the 2 bits of the reason); the rest are the same.
+    - The difference (about 40) from Measurement 16's record of 7,358 does not come from this change. The pre-change HEAD was also 7,396. We take the difference to come from changes made after Measurement 16's place and route (the item-count limit, etc.), but this is not verified (conjecture).
+    - Frequency is 29.56 / 31.37 / 31.04 MHz at seeds 1 to 3. Before the change, 28.75 MHz at seed 1. The slowest path is the same Q product as before, not the NOR branch. The difference is within placement jitter; we read the speed as unchanged.
+  - **The runs data**: The runs data used for Measurement 16's check (it contains a segment where the same value continues for 2,582 items) has its variance fall below 2⁻¹⁶ in f64 as well, and now stops at the 12,192nd item. The CLI prints "fell below the σ declaration after 12192 items" and exits with code 1. On ordinary data within the declaration (ts, 1,000,000 items), the CLI output is unchanged byte for byte.
+- **Measurement 20: The margin tsdetect's input σ needs** (2026-12-12, `bench/sigmargin.rs`. Table and how to read it in [bpu.md](bpu.md) 3.6).
+  - **Method**: Fed a normal distribution with mean 10 and σ = m·2⁻⁸ (xorshift64* and Box–Muller, a separate stream per seed) into tsdetect's Q (f64) one item at a time, and recorded the item count at which `low` was set. m took 9 values from 1.0 to 1.5, 400 sets each, up to 100 million items (about 2×10¹¹ items in total). The circuit and the model stop at the same boundary as f64 (Measurement 19; the width over which they could diverge is 2.5×10⁻¹⁰), so we read the table as applying to the circuit as is, but it was not measured on the circuit.
+  - **The formula was rebuilt three times. The two that missed, and why**:
+    1. **Number of downward crossings of the threshold** (Rice's counting, with the distribution of the per-item step plugged in): 2 to 5 times the measurement. Near the threshold the variance moves up and down many times with steps of about α·v, so a single dip was counted many times. It stops only at the first crossing.
+    2. **Asymptotic first-passage rate α·(μ − u)·f(u) under a gamma distribution matched in mean and variance**: 1.7 to 2.3 times the measurement. The true distribution of the variance (a weighted sum of chi-squares) is skewed further right than that gamma distribution, and its left tail is thinner. The deeper the drop, the more it overestimated.
+    3. **Mean first-passage time of a diffusion, integrated (Siegert's formula), under a shifted gamma distribution matched up to the third cumulant**: came closer: the formula over the measurement was 1.25 at 1.10 times and 1.25 at 1.15 times. However, since it cannot take values below the shift position, it was suspected of underweighting the deep tail (10⁻¹⁷/item at 1.3 times).
+    - So the distribution was replaced with a saddlepoint approximation that uses the cumulant generating function exactly, the diffusion coefficient was determined from the zero-flux condition, and the same integral was taken (the current formula). The prediction at 1.25 times only changed from 2.9×10⁻¹³ to 5.2×10⁻¹³/item. The single set at 1.25 times below cannot be explained by the coarseness of the tail approximation.
+  - **Ratio of formula to measurement (current formula ÷ per-item rate back-computed from the measurement)**: 1.10 times 1.27 (from 142/400), 1.15 times 1.34 (139/400), 1.20 times 1.73 (25/400 at 100 million items; from 6/400 at 10 million items it is 0.74, but that is within the counting error of 6 sets), 1.25 times about 0.02 (just 1 set; by the formula, the probability that even 1 of the 400 sets stops is about 2.1%). **The ratio is not constant.** Up to 1.20 times, the deeper it goes the further the formula departs toward the side of stopping more readily, and the one set at 1.25 times goes against that. This one set alone cannot distinguish chance from a mechanism the formula misses. Distinguishing them would require running about 10¹² items or more at 1.25 times (the amount at which the formula's rate reaches an expected value of 1 set), which was not measured.
+  - **The one set that stopped at 1.25 times** (seed 172, at the 89,762,091st item): Replayed with `--replay`. The variance was fluctuating around its mean (1.56 times the lower bound); about 200 items before the stop it was at 1.35 times the lower bound, and from there it fell to 0.99 times. That is 0.64 times the mean of the variance, about 6 steps below in units of the fluctuation (√α). There are no alarms in the roughly 200 items just before. It looks like an event within the range of normal-distribution fluctuation, in a segment where the input was concentrated near the mean (conjecture).
+  - **What the formula ignores**: the transient right after warm-up (the variance starts from the variance of 256 items, which is wider than the steady state), the correlation of d through the mean, the steps being jumps rather than diffusion, and alarms (which freeze the variance).
+  - **By-product of the measurement (not verified)**: Even on normal-distribution noise alone, tsdetect was raising an alarm every few thousand items (in the replayed segment, about every 2,000 to 4,000 items). The comment on H = 8 in `tsdetect.rs` says "make it rare". No comparison was made against how frequent "rare" was expected to be.
+    - **Awaiting comparison (2026-12-12 addendum)**: To be compared someday. Since it concerns tsdetect's detection performance itself, it is not fixed now and is left here.
+      - Clue 1: The comment in `tsdetect.rs` says "with h = 5, about every 465 items on noise alone (two-sided); h = 8 makes it rare", but does not give the item count at h = 8.
+      - Clue 2: Someone pointed out that around F-2, "about 70 false alarms per 1,000,000 items" should have been recorded (about every 14,000 items). We searched this repository's spec, comments, and commit subjects, but did not find that record. Not finding it does not mean the record did not exist.
+      - Conjecture (not verified): For a CUSUM with K = 0.5, h = 8 run with the true σ, the Siegmund approximation gives about every 10,000 items two-sided. The every 2,000 to 4,000 items seen in Measurement 20 is several times more frequent than that. Candidate causes of the difference: σ being an EWMA estimate rather than the true value (Measurement 20's conditions are 1.1 to 1.5 times σ_min, including the fluctuation of the estimate), the release threshold L, and a difference in what is measured (the number of alarm onsets vs. the number of items in alarm). Which one it is has not been distinguished.
+    - **Result of the comparison (2026-12-12, Measurement 21)**: "every 2,000 to 4,000 items" was wrong. tsdetect's false alarms are about once per 13,000 items (76 per 1,000,000 items), roughly matching the "about 70" above. The reason for the misreading becomes clear on recounting the last 1,000,000 items of seed 172. There were 93 alarm onsets (about once per 10,800 items), but only the 3 just before the stop were lined up at intervals of about 2,000 items, and that run was read as the overall frequency. None of the 3 candidate causes listed above was the cause.
 
-- **実測 21: 正規分布の雑音で tsdetect が立てる誤報**（2026-12-12、`bench/falsealarm.rs`）。
-  - **方法**: 同じ乱数の流れを 7 つの検出器に読ませ、警報の立ち上がり（切→入）を数えた。16 シード × 3,000 万件、warm-up の後だけを数える。
-    - tsdetect そのもの（f64 の Q、`chain_q`）
-    - その写し（Newton の 2 段の代わりに平方根）
-    - 写しの基準線を本当の平均と σ に置き換えたもの
-    - 平均だけ EWMA のもの
-    - σ だけ EWMA のもの
-    - 警報で両方の和を 0 に戻し、すぐ解除するもの（教科書の再始動）
-    - 本当の σ と再始動を合わせた、教科書どおりの CUSUM
-  - **結果**（100 万件あたりの立ち上がり / 立ち上がりの間の平均件数）:
+- **Measurement 21: False alarms tsdetect raises on normal-distribution noise** (2026-12-12, `bench/falsealarm.rs`).
+  - **Method**: Had 7 detectors read the same random stream and counted alarm onsets (off → on). 16 seeds × 30 million items, counting only after warm-up.
+    - tsdetect itself (f64 Q, `chain_q`)
+    - A copy of it (square root instead of Newton's 2 steps)
+    - The copy with its baseline replaced by the true mean and σ
+    - EWMA for the mean only
+    - EWMA for σ only
+    - One that resets both sums to 0 on an alarm and releases immediately (the textbook restart)
+    - The textbook CUSUM, combining the true σ and the restart
+  - **Results** (onsets per 1,000,000 items / mean number of items between onsets):
 
-    | 検出器 | 回 / 100 万件 | 間の件数 |
+    | Detector | Per 1,000,000 items | Items between |
     |---|---|---|
     | tsdetect | 76.3 | 13,098 |
-    | 写し | 76.3（tsdetect と全シードで同数） | 13,098 |
-    | 本当の平均と σ | 104.2 | 9,598 |
-    | 平均だけ EWMA | 88.4 | 11,312 |
-    | σ だけ EWMA | 91.8 | 10,888 |
-    | 再始動 | 76.4 | 13,081 |
-    | 教科書どおり | 104.4 | 9,578 |
+    | Copy | 76.3 (same count as tsdetect on every seed) | 13,098 |
+    | True mean and σ | 104.2 | 9,598 |
+    | EWMA for mean only | 88.4 | 11,312 |
+    | EWMA for σ only | 91.8 | 10,888 |
+    | Restart | 76.4 | 13,081 |
+    | Textbook | 104.4 | 9,578 |
 
-    Siegmund の近似は、片側の ARL が 19,112 件、両側でおよそ 9,556 件。教科書どおりの CUSUM の測定（9,578 件）とは 0.2% の差で合った。σ を 2⁻⁸ の 1.25 倍、1.56 倍、16 倍、256 倍にしても、数は 1 回も変わらなかった（8 シード × 100 万件）。CUSUM が σ の単位で動くので、そうなるはずのもの。警報 1 回の長さは平均 18 件で、警報中の件数は全体の 0.14%。
-  - **読み方**:
-    - ヒステリシス（L で解除）は立ち上がりの数を変えない（76.3 と 76.4）。
-    - EWMA の基準線は、誤報を増やすのではなく、約 1.37 倍まれにする。平均と σ がほぼ半分ずつ効いている（それぞれ約 1.15〜1.18 倍、掛け合わせて約 1.37 倍）。
-    - 見立て（確かめていない）: 和を押し上げる同じ大きな偏りが、平均をその向きへ引き寄せ、σ の推定も広げて閾値 H·σ を上げる。そのため、和が閾値に届きにくくなる。
-  - **測っていないこと**: 正規分布以外の雑音、自己相関のある雑音、固定小数点の模型と回路での数（f64 と同じだと読まないこと。ただし、実測 19 では回路と模型の判定が一致している）。
+    The Siegmund approximation gives a one-sided ARL of 19,112 items, about 9,556 items two-sided. It matched the textbook CUSUM's measurement (9,578 items) within 0.2%. Setting σ to 1.25, 1.56, 16, and 256 times 2⁻⁸ did not change the count even once (8 seeds × 1,000,000 items). This is as expected, since CUSUM works in units of σ. An alarm lasts 18 items on average, and items in alarm are 0.14% of the total.
+  - **How to read**:
+    - Hysteresis (release at L) does not change the number of onsets (76.3 and 76.4).
+    - The EWMA baseline does not increase false alarms; it makes them about 1.37 times rarer. The mean and σ contribute roughly half each (about 1.15 to 1.18 times each, about 1.37 times multiplied together).
+    - Conjecture (not verified): The same large deviation that pushes a sum up pulls the mean in that direction, and also widens the σ estimate, raising the threshold H·σ. So the sum reaches the threshold less easily.
+  - **Not measured**: noise other than normal, autocorrelated noise, the counts on the fixed-point model and the circuit (do not read these as the same as f64; though in Measurement 19 the verdicts of the circuit and the model matched).
 
-- **実測 22: zscreen が宣言の外で作った記録を数える**（2026-12-12、`hw/bsv/ZScreen.bsv`、[bpu.md](bpu.md) 3.6）。
-  - **形**: zscreen の View に `low`（Q の分散が 2⁻¹⁶ を下回り、0 ではない）を足し、record がその View の下で記録した項目を M の `low` に数える。モデル（`zscreen_circuit`）は 31.40 の分散の 2⁻¹⁶ 以上のビットがすべて 0 か、で同じものを持つ。ρ のレーンは、区間の View が `low` なら、カーネルが記録した件数をそのまま数える（カーネルには触らない）。回路では、制御が View を作るときに Q の分散を NOR で見て 1 ビットに持ち、区間の M を合わせるときにその区間の件数を足す。ソフトの R は変わらない（M の 8 バイトと View の 1 バイトは、どちらもパディングに入った）。
-  - **照合**（`zcircuit`。数は f64 / モデル / 回路、「ずれた」は 1 件ずつ比べてビンが f64 とモデルで違った項目、「数えられずにずれた」はそのうち `low` に数えられなかったもの）:
+- **Measurement 22: Counting the records zscreen made outside the declaration** (2026-12-12, `hw/bsv/ZScreen.bsv`, [bpu.md](bpu.md) 3.6).
+  - **Shape**: Added `low` to zscreen's View (Q's variance has fallen below 2⁻¹⁶ and is not 0), and counted in M's `low` the items that record recorded under that View. The model (`zscreen_circuit`) holds the same thing as whether the bits at 2⁻¹⁶ and above of the 31.40 variance are all 0. The ρ lane, if the segment's View is `low`, counts the number of items the kernel recorded as is (the kernel is not touched). In the circuit, when control builds the View it looks at Q's variance with a NOR and holds the result in 1 bit, and when merging the segment's M it adds that segment's item count. The software R is unchanged (M's 8 bytes and View's 1 byte both fit into padding).
+  - **Check** (`zcircuit`. Counts are f64 / model / circuit; "diverged" are items whose bin differed between f64 and the model when compared one by one; "diverged uncounted" are those among them that were not counted in `low`):
 
-    | データ | 件数 | 数えた（f64 / モデル / 回路） | ずれた | 数えられずにずれた |
+    | Data | Items | Counted (f64 / model / circuit) | Diverged | Diverged uncounted |
     |---|---|---|---|---|
-    | σ ≈ 1（800 万件） | 8,000,000 | 0 / 0 / 0 | 0 | 0 |
+    | σ ≈ 1 (8 million items) | 8,000,000 | 0 / 0 / 0 | 0 | 0 |
     | σ ≈ 1 | 300,000 | 0 / 0 / 0 | 0 | 0 |
-    | σ が 0.01 と 100 の段差 | 300,000 | 2 / 2 / 2 | 0 | 0 |
+    | Step between σ of 0.01 and 100 | 300,000 | 2 / 2 / 2 | 0 | 0 |
     | σ = 2⁻⁸ | 300,000 | 236,382 / 236,382 / 236,382 | 0 | 0 |
-    | 値域の両端に張り付く | 300,000 | 90,112 / 90,112 / 90,112 | 7,831 | 0 |
-    | runs（同じ値が長く続く） | 180,405 | 49,333 / 49,333 / 49,333 | 182 | 0 |
+    | Stuck at both ends of the value range | 300,000 | 90,112 / 90,112 / 90,112 | 7,831 | 0 |
+    | runs (the same value continues for long stretches) | 180,405 | 49,333 / 49,333 / 49,333 | 182 | 0 |
     | σ = 10⁻⁴ | 2,000,000 | 1,999,998 / 1,999,998 / 1,999,998 | 627 | 0 |
-    | σ ≈ 1（3,000 件） | 3,000 | 0 / 0 / 0 | 0 | 0 |
-    | σ ≈ 1（5 万件） | 50,000 | 0 / 0 / 0 | 0 | 0 |
+    | σ ≈ 1 (3,000 items) | 3,000 | 0 / 0 / 0 | 0 | 0 |
+    | σ ≈ 1 (50,000 items) | 50,000 | 0 / 0 / 0 | 0 | 0 |
 
-    ほかに tsdetect の照合用の 3,000 件（σ ≈ 1.4）を f64 とモデルだけで比べ、どちらも 0 件だった。回路は表の 9 本すべてで、判定・M（`low` を含む）・Q がモデルとビット単位で一致した。E = 64 のビルドでも 5 本（数は E で変わる。σ = 2⁻⁸ で 164,766）が一致した。σ = 10⁻⁴ でずれた 627 件は、ヒストグラムの差では 41 件に見える（行き来が打ち消し合うため）。
-  - **宣言の内側でずれた 1 件**: テスト（`tests/circuit.rs`）に作ったデータ（値域の端の 30 万件の後に σ = 2⁻⁸ と 10⁻⁴ を 5,000 件ずつ交互に 10 万件、シード 5）の 340,150 件目が、数えられずにずれた。View の分散は 1.563×10⁻⁵（2⁻¹⁶ の 1.024 倍、宣言の内側）、z² = 0.99999922 で、ビンの境目 1 から相対 7.8×10⁻⁷。f64 は 3 番、モデルは 4 番のビンに入れた。平均がモデルでは 1.45×10⁻⁹ 違う（小数部 28 ビットで渡すため）。レーンが平均と x を小数部 28 ビットで受け取ると、σ が 2⁻⁸ に近いところでは z² の相対誤差が 10⁻⁶〜10⁻⁵ 程度になる（見立て。導出はしていない）。テストは、数えられずにずれた項目の z² が境目の 2×10⁻⁵ 以内にあることを確かめる。`low` は宣言の外を知らせるもので、境目のごく近くの記録の精度は知らせない。
-  - **記憶素子とクロック**: HEAD を別の作業ツリーでビルドして並べた。ECP5 の合成で、FF は全体で 9,296 → 9,328、制御（mkZScreen）が 1,283 → 1,315 でちょうど +32（数え 31 ビットと 1 ビット）。ほかのモジュールは名前ごとにすべて同じ。800 万件のクロックは、HEAD も今も 10,755,218 で同じ（σ = 2⁻⁸ と値域の端の 30 万件も同じ 406,968）。配置配線は 52.3 MHz（seed 1）。最も遅い経路は変えていないので、前の記録（実測 13 の 48.9 MHz、seed 1）との差は配置の揺れと読む（見立て）。
-  - **誤りを入れて確かめた（回路 5 通り）**: しきい値を 2⁻¹⁷ にする、2⁻¹⁵ にする、最後の半端な区間を数えない、分散 0 でも数える、境界で `low` を取り直さない。5 通りとも 1 本以上のデータで捕まった（σ = 2⁻⁸ のデータは 5 通りすべてを捕まえた）。**見分けられない書き換えが 2 つある**: `seen` の条件を外す（見ていない Q の分散はいつも 0 なので、`variance != 0` が同じ役をする）、立ち上がりで `low` を設定しない（そのときの Q は空なので、どちらでも False）。
-  - **誤りを入れて確かめた（ソフト 4 通り）**: f64 が数えない、モデルのしきい値を 2⁻¹⁷ にする、ρ のレーンが数えない、の 3 通りはテストで捕まった（ρ のレーンは、`tests/rho.rs` の View に宣言の外のものを 1 つ足して捕まえた）。f64 の `low` から「分散が 0 でない」を外す書き換えは捕まらない。分散が 0 なら record は何も書かずに戻るので、`low` は M に届かず、出力では区別できない。
+    In addition, the 3,000 items used for tsdetect's check (σ ≈ 1.4) were compared on f64 and the model only, and both gave 0 items. The circuit matched the model bit for bit in verdicts, M (including `low`), and Q on all 9 sets in the table. In a build with E = 64, 5 sets (the counts change with E; 164,766 at σ = 2⁻⁸) also matched. The 627 items that diverged at σ = 10⁻⁴ show up as 41 items in the histogram difference (because moves back and forth cancel out).
+  - **One item that diverged inside the declaration**: In the data made for the test (`tests/circuit.rs`) (300,000 items at the ends of the value range, followed by 100,000 items alternating σ = 2⁻⁸ and 10⁻⁴ in blocks of 5,000 items, seed 5), the 340,150th item diverged uncounted. The View's variance is 1.563×10⁻⁵ (1.024 times 2⁻¹⁶, inside the declaration), z² = 0.99999922, a relative 7.8×10⁻⁷ from the bin edge 1. f64 put it in bin 3, and the model in bin 4. The mean differs by 1.45×10⁻⁹ in the model (because it is passed with 28 fraction bits). When the lane receives the mean and x with 28 fraction bits, the relative error of z² where σ is near 2⁻⁸ is on the order of 10⁻⁶ to 10⁻⁵ (conjecture; not derived). The test checks that the z² of items that diverged uncounted is within 2×10⁻⁵ of the edge. `low` reports being outside the declaration; it does not report the precision of records very close to an edge.
+  - **Storage elements and clocks**: Built HEAD in a separate working tree and compared side by side. In ECP5 synthesis, FFs went 9,296 → 9,328 overall, and control (mkZScreen) 1,283 → 1,315, exactly +32 (a 31-bit count and 1 bit). All other modules are the same, name by name. Clocks for 8 million items are the same for HEAD and now, 10,755,218 (σ = 2⁻⁸ and the 300,000 items at the ends of the value range are also the same, 406,968). Place and route gives 52.3 MHz (seed 1). The slowest path was not changed, so the difference from the earlier record (48.9 MHz in Measurement 13, seed 1) is read as placement jitter (conjecture).
+  - **Checked by injecting faults (5 circuit mutations)**: setting the threshold to 2⁻¹⁷, setting it to 2⁻¹⁵, not counting the last partial segment, counting even when the variance is 0, and not re-taking `low` at the boundary. All 5 were caught by at least one data set (the σ = 2⁻⁸ data caught all 5). **There are 2 indistinguishable rewrites**: dropping the `seen` condition (the variance of a Q not yet seen is always 0, so `variance != 0` does the same job), and not setting `low` at warm-up (Q is empty then, so it is False either way).
+  - **Checked by injecting faults (4 software mutations)**: f64 not counting, setting the model's threshold to 2⁻¹⁷, and the ρ lane not counting; these 3 were caught by tests (the ρ lane was caught by adding one View outside the declaration in `tests/rho.rs`). The rewrite that removes "variance is not 0" from f64's `low` is not caught. If the variance is 0, record returns without writing anything, so `low` never reaches M, and it cannot be distinguished in the output.
 
-- **再現**: 実測 3〜5 は `nix develop` の中で `hw/build.sh`（rhoc は `$RHOC` か PATH、行数は `ROWS`、出力先は `OUT`）、`hw/tb/sim.sh`、`hw/tb/check_lane.py`、`hw/synth.sh` で再現できる。実測 6・7 は、それに加えて `TOP=1 hw/tb/sim.sh` と `hw/pnr.sh`（`FREQ`、`SEED`）。実測 1 は `rhoc rho/zscreen.rho --emit-sv DIR --fixed 64.16 --explain` と、生成される Verilator ハーネス、`yosys -p "read_verilog -sv rho_kernel.sv; synth_ecp5 -top rho_kernel; stat"` で再現できる。実測 2 の試作はリポジトリに入れていない。 実測 10 は、`hw/build.sh` の後、`cargo run --release --example qfixed -- FILE --trace 40 PREFIX` で入力と期待値を書き、`Q=1 hw/tb/sim.sh` が出す実行ファイルに `PREFIX.in` を与えて、出力を `PREFIX.want` と比べる。配置配線は `Q=1 hw/pnr.sh`。 実測 11 は、同じ `--trace 40` が書く `PREFIX.vin` と `qfixed --view-edges PREFIX` を、`VIEW=1 hw/tb/sim.sh` が出す実行ファイルに与えて `PREFIX.vwant` と比べる。配置配線は `VIEW=1 hw/pnr.sh`。 実測 12 は、`hw/build.sh`（`EPOCH`、`EXACT_MAX_N` で境界と上限を下げられる）の後、`cargo run --release --example zcircuit -- FILE --trace PREFIX [--epoch E] [--limit L]` で入力と期待値を書き、`ZS=1 hw/tb/sim.sh` が出す実行ファイルに `PREFIX.zin` を与えて `PREFIX.zwant` と比べる。配置配線は `ALL=1 hw/pnr.sh`。 実測 14 は `cargo run --release --example tsfixed -- FILE... --frac ...`。実測 15 は、`hw/build.sh` の後、`tsfixed FILE --trace PREFIX` で入力と期待値を書き、`TSQ=1 hw/tb/sim.sh` が出す実行ファイルに `PREFIX.tin` を与えて `PREFIX.twant` と比べる。配置配線は `TSQ=1 hw/pnr.sh`。 実測 16 は、`hw/build.sh`（`SEG` で区間を下げられる）の後、`cargo run --release --example tscircuit -- FILE --trace PREFIX` で入力と期待値を書き、`TS=1 hw/tb/sim.sh` が出す実行ファイルに `PREFIX.sin` を与えて `PREFIX.swant` と比べる。配置配線は `TS=1 hw/pnr.sh`。 実測 17 は、`hw/build.sh` の後、`cargo run --release --example topkcircuit -- FILE --trace PREFIX` で入力と期待値を書き、`TOPK=1 hw/tb/sim.sh` が出す実行ファイルに `PREFIX.kin` を与えて `PREFIX.kwant` と比べる。配置配線は `TOPK=1 hw/pnr.sh`。 実測 18 は、`hw/build.sh`（`AGG_STALL=1` で待つ版、`AGG_FF=1` でレジスタ版）の後、`cargo run --release --example aggcircuit -- FILE --trace PREFIX` で入力と期待値を書き、`AGG=1 hw/tb/sim.sh` が出す実行ファイルに `PREFIX.ain` を与えて（`--gaps` でホストがときどき休む）、出力を `PREFIX.awant` と比べる。配置配線は `AGG=1 hw/pnr.sh`。 実測 19 は、実測 16 と同じ手順（`tscircuit` は止まった位置と理由、2 つの分散の差、2⁻¹⁶ への最接近も出す）。件数の上限は `TS_MAX_N=1000` のビルドと `--limit 1000`。 実測 20 は `cargo run --release --example sigmargin -- --seeds 400 --max 100000000`（`--m` で倍率、`--show` で止まった位置、`--replay SEED --m M --to N` で再生）。 実測 21 は `cargo run --release --example falsealarm -- --seeds 16 --items 30000000`（`--sigma` で入力の σ）。 実測 22 は、実測 12 と同じ手順（`zcircuit` は f64 とモデルの数、1 件ずつ比べてずれた件数と、そのうち数えられなかった件数も出す）。
+- **Reproduction**: Measurements 3 to 5 can be reproduced inside `nix develop` with `hw/build.sh` (rhoc from `$RHOC` or PATH, row count `ROWS`, output location `OUT`), `hw/tb/sim.sh`, `hw/tb/check_lane.py`, and `hw/synth.sh`. Measurements 6 and 7 additionally use `TOP=1 hw/tb/sim.sh` and `hw/pnr.sh` (`FREQ`, `SEED`). Measurement 1 can be reproduced with `rhoc rho/zscreen.rho --emit-sv DIR --fixed 64.16 --explain`, the generated Verilator harness, and `yosys -p "read_verilog -sv rho_kernel.sv; synth_ecp5 -top rho_kernel; stat"`. The prototype for Measurement 2 is not in the repository.  Measurement 10: after `hw/build.sh`, write the input and expected values with `cargo run --release --example qfixed -- FILE --trace 40 PREFIX`, give `PREFIX.in` to the executable that `Q=1 hw/tb/sim.sh` produces, and compare the output with `PREFIX.want`. Place and route is `Q=1 hw/pnr.sh`.  Measurement 11: give `PREFIX.vin`, written by the same `--trace 40`, and `qfixed --view-edges PREFIX` to the executable that `VIEW=1 hw/tb/sim.sh` produces, and compare with `PREFIX.vwant`. Place and route is `VIEW=1 hw/pnr.sh`.  Measurement 12: after `hw/build.sh` (`EPOCH` and `EXACT_MAX_N` can lower the boundary and the limit), write the input and expected values with `cargo run --release --example zcircuit -- FILE --trace PREFIX [--epoch E] [--limit L]`, give `PREFIX.zin` to the executable that `ZS=1 hw/tb/sim.sh` produces, and compare with `PREFIX.zwant`. Place and route is `ALL=1 hw/pnr.sh`.  Measurement 14 is `cargo run --release --example tsfixed -- FILE... --frac ...`. Measurement 15: after `hw/build.sh`, write the input and expected values with `tsfixed FILE --trace PREFIX`, give `PREFIX.tin` to the executable that `TSQ=1 hw/tb/sim.sh` produces, and compare with `PREFIX.twant`. Place and route is `TSQ=1 hw/pnr.sh`.  Measurement 16: after `hw/build.sh` (`SEG` can lower the segment), write the input and expected values with `cargo run --release --example tscircuit -- FILE --trace PREFIX`, give `PREFIX.sin` to the executable that `TS=1 hw/tb/sim.sh` produces, and compare with `PREFIX.swant`. Place and route is `TS=1 hw/pnr.sh`.  Measurement 17: after `hw/build.sh`, write the input and expected values with `cargo run --release --example topkcircuit -- FILE --trace PREFIX`, give `PREFIX.kin` to the executable that `TOPK=1 hw/tb/sim.sh` produces, and compare with `PREFIX.kwant`. Place and route is `TOPK=1 hw/pnr.sh`.  Measurement 18: after `hw/build.sh` (`AGG_STALL=1` for the waiting version, `AGG_FF=1` for the register version), write the input and expected values with `cargo run --release --example aggcircuit -- FILE --trace PREFIX`, give `PREFIX.ain` to the executable that `AGG=1 hw/tb/sim.sh` produces (with `--gaps` the host occasionally pauses), and compare the output with `PREFIX.awant`. Place and route is `AGG=1 hw/pnr.sh`.  Measurement 19: the same procedure as Measurement 16 (`tscircuit` also prints the stop position and reason, the difference between the two variances, and the closest approach to 2⁻¹⁶). For the item-count limit, a build with `TS_MAX_N=1000` and `--limit 1000`.  Measurement 20 is `cargo run --release --example sigmargin -- --seeds 400 --max 100000000` (`--m` for the multiplier, `--show` for the stop positions, `--replay SEED --m M --to N` to replay).  Measurement 21 is `cargo run --release --example falsealarm -- --seeds 16 --items 30000000` (`--sigma` for the input σ).  Measurement 22: the same procedure as Measurement 12 (`zcircuit` also prints the f64 and model counts, the number of items that diverged when compared one by one, and how many of those were not counted).
 
-### ρ への要求（F-2 中に BPU から出たもの、2026-12-10 時点）
+### Requests to ρ (raised by BPU during F-2, as of 2026-12-10)
 
-ρ は別リポジトリで、BPU 以外の用途と独自のリリース間隔を持つ（DESIGN-2）。BPU から ρ に何を求めるかを、ここに集めておく。不具合の修正は ρ 側で扱われ、rhoc 1.5.0〜1.7.0 で整列と逐次の構文も入った（下の表）。
+ρ is a separate repository, with uses other than BPU and its own release cadence (DESIGN-2). What BPU asks of ρ is collected here. Bug fixes are handled on the ρ side, and rhoc 1.5.0 to 1.7.0 also added syntax for sorting and sequential computation (table below).
 
-| 要求 | 出所 | 性質 | BPU 側の現状 |
+| Request | Source | Nature | Status on the BPU side |
 |---|---|---|---|
-| 引き伸ばした比較を軸 1 でずらす式の誤コンパイルの修正 | DESIGN-5 | **不具合**。参照インタプリタと食い違う | **rhoc 1.5.0 で修正済み**。1.7.0 で `--features rho` のテストがすべて通り、最小再現もインタプリタと一致した。`build.rs` は 1.5.0 より古い rhoc を拒む。回避策は戻さない（DESIGN-5、再入可能性と速さによる） |
-| 整数型 | DESIGN-5 | 機能 | 不要になった。16 ビット分割が DSP スライスの入力幅に収まり、どのみちハードウェアで取る形だったため |
-| 整列・選択（上位 K の維持） | OPEN-6 の topk の記録 | 機能 | **rhoc 1.5.0 で `⍋` `⍒`（grade）が入り、1.6.0 で回路に対応した。** 回路の grade は 1 クロックに比較 1 回で、長さ n の行の順位付けに n² クロック前後かかる。topk は Rust のレーンのみのまま。ρ に載せるかは、レーン内の挿入（K 個の比較器）と grade の速さを比べて改めて判断する |
-| 逐次の carry 構文（Q を ρ で書く） | OPEN-6、DESIGN-2 の (A) | 機能。言語設計の仕事 | **rhoc 1.5.0 で `⍀`（walk）が入り、1.6.0 で回路に対応した。** 回路の walk は 1 項目ごとに 1 ラウンドずつ順に回す。ρ の `examples/cusum.rho` は tsdetect の変化検知器をもとにしているが、要素ごとに sqrt と除算を使う OPEN-2 以前の形で、今の tsdetect（Newton 2 ステップ、RECIP 表）とは一致しない。Q は Rust（将来 Bluespec）のまま。OPEN-6 を参照 |
-| 区間ごとのキー別集計（aggregate の M 側） | OPEN-1 の aggregate の記録 | ρ の方針（scatter を持たない）と合わないが、キーの one-hot 展開（`ind(KEY = ⍳KEYS)`、形 [B, KEYS]）と軸 0 の畳み込みで書ける見込み。区間あたり B × KEYS の仕事 | aggregate は Rust のレーンのみ。ρ カーネルは未実装・未検証 |
-| （ρ 側の追加、要求ではない）同じ空間を 2 通りに引き伸ばして読む形（全ペアの表） | rhoc 1.7.0 | 回路で `(□1 X) - (□0 X)` が書けるようになった（読み出しポート 2 つ） | BPU ではまだ使っていない。順位の数え上げ（`◇+1 (ind ((□1 X) > (□0 X)))`）は topk の別の書き方になりうる |
-| 回路の入力に受け手側の `ready`、複数の出力ポート、運ぶ状態の 2 面持ちの削減、空間ごとの固定小数点の幅 | DESIGN-8 | 回路の接続口と制御、最適化、型 | **取り下げた（2026-12-10）。** BPU が ρ を変えずに Bluespec で補う（DESIGN-8 の方針）。ρ 1.8 で着手しかけた変更は ρ 側で元に戻され、ρ は 1.7.0 のまま |
-| 回路の剰余（`|`）の不具合の修正 | DESIGN-8 の実測 8 | **不具合**。小数部の少ないセルで、負の数の剰余が負になる（⌊b/a⌋ の切り下げの前に、割り算が 0 の方向に切り捨てる）。f64 のカーネルは正しい | **ρ 側で修正済み、未リリース**（2026-12-11、ρ_Lang main 222131e）。インタプリタ（numeric::Fixed）も同じ式で同じ誤った値を返していたため、ρ の差動テストでは捕まっていなかった。修正後は、インタプリタも回路も、生の整数どうしの剰余で正確に計算する（回路の剰余は割り算器 1 つで、掛け算器はなくなった）。比べる相手を手で書いた正しい答えにしたテストが、34.0・32.16・16.2 で足された。BPU 側の回避（0 の方向への切り捨てと引き算で limb を分ける）はそのまま残す |
+| Fix for the miscompilation of expressions that shift a stretched comparison along axis 1 | DESIGN-5 | **Bug**. Disagrees with the reference interpreter | **Fixed in rhoc 1.5.0**. With 1.7.0, all `--features rho` tests pass, and the minimal reproduction also matches the interpreter. `build.rs` rejects rhoc older than 1.5.0. The workaround is not reverted (DESIGN-5, for reentrancy and speed) |
+| Integer types | DESIGN-5 | Feature | No longer needed. The 16-bit split fits the DSP slice input width, and it was the form the hardware would take anyway |
+| Sorting / selection (maintaining the top K) | OPEN-6's topk record | Feature | **rhoc 1.5.0 added `⍋` `⍒` (grade), and 1.6.0 supported them in circuits.** grade in a circuit does 1 comparison per clock, taking around n² clocks to rank a row of length n. topk stays in the Rust lane only. Whether to put it on ρ will be decided anew by comparing in-lane insertion (K comparators) with the speed of grade |
+| Sequential carry syntax (writing Q in ρ) | OPEN-6, DESIGN-2's (A) | Feature. Language-design work | **rhoc 1.5.0 added `⍀` (walk), and 1.6.0 supported it in circuits.** walk in a circuit runs one round per item, in order. ρ's `examples/cusum.rho` is based on tsdetect's change detector, but in the pre-OPEN-2 form that uses sqrt and division per element, and does not match the current tsdetect (Newton 2 steps, RECIP table). Q stays in Rust (later Bluespec). See OPEN-6 |
+| Per-segment per-key aggregation (aggregate's M side) | OPEN-1's aggregate record | Does not fit ρ's policy (no scatter), but expected to be writable with a one-hot expansion of keys (`ind(KEY = ⍳KEYS)`, shape [B, KEYS]) and a fold along axis 0. B × KEYS work per segment | aggregate is in the Rust lane only. The ρ kernel is not implemented and not verified |
+| (An addition on the ρ side, not a request) A form that reads the same space stretched in 2 ways (an all-pairs table) | rhoc 1.7.0 | `(□1 X) - (□0 X)` can now be written in circuits (2 read ports) | Not yet used in BPU. Counting ranks (`◇+1 (ind ((□1 X) > (□0 X)))`) could be another way to write topk |
+| Receiver-side `ready` on circuit inputs, multiple output ports, reducing the double-buffering of carried state, per-space fixed-point widths | DESIGN-8 | Circuit interface and control, optimization, types | **Withdrawn (2026-12-10).** BPU supplements with Bluespec without changing ρ (DESIGN-8's direction). The change started in ρ 1.8 was reverted on the ρ side, and ρ stays at 1.7.0 |
+| Fix for the bug in circuit remainder (`|`) | DESIGN-8's Measurement 8 | **Bug**. In cells with few fraction bits, the remainder of a negative number comes out negative (the division truncates toward 0 before the ⌊b/a⌋ floor). The f64 kernel is correct | **Fixed on the ρ side, unreleased** (2026-12-11, ρ_Lang main 222131e). The interpreter (numeric::Fixed) also returned the same wrong value with the same formula, so ρ's differential tests had not caught it. After the fix, both the interpreter and the circuit compute it exactly as a remainder of raw integers (the circuit's remainder is one divider, and the multiplier is gone). Tests that compare against hand-written correct answers were added at 34.0, 32.16, and 16.2. The BPU-side workaround (splitting limbs with truncation toward 0 and subtraction) stays as is |
