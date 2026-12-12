@@ -19,7 +19,7 @@ interface ZScreenTop;
    method ActionValue#(Bool) verdict;
    method Action finish;
    method Bool refused;
-   // The stream's M and then Q (1,245 + 129 bits), 32 bits a word, least
+   // The stream's M and then Q (1,276 + 129 bits), 32 bits a word, least
    // significant first; ready once finished or refused.
    method Bit#(32) result(UInt#(6) i);
 endinterface

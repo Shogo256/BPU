@@ -60,6 +60,57 @@ fn what_does_not_read_q_is_zscreens() {
     }
 }
 
+/// Below the declared σ (an EWMA variance under 2^-16) zscreen does not stop:
+/// M counts the items recorded there. f64 and the model count the same
+/// items here. An item whose bin differs between them is counted, or else
+/// its z² lies within 2·10^-5 of a bin's bound: inside the declaration the
+/// lane still reads the mean and x at 28 fraction bits, about 10^-6 of z²
+/// at σ = 2^-8, and an item that close to a bound can move uncounted (one
+/// does here, z² = 0.99999922, under a variance 2.4% above 2^-16). The
+/// data: runs at the range's edges, which take the EWMA variance towards 0,
+/// and σ = 2^-8 and 10^-4 stretches; the start of each stream also counts,
+/// as its first variances are small.
+#[test]
+fn every_record_that_moves_is_counted_below_the_declared_sigma() {
+    let big = 32768.0 - 2f64.powi(-37);
+    for seed in [4, 5] {
+        let mut r = Rng(seed);
+        let xs: Vec<f64> = (0..400_000)
+            .map(|i| match ((i / 5000) % 4, i < 300_000) {
+                (0, true) => -32768.0 + 2f64.powi(-37),
+                (1, true) => big,
+                (2, true) => if r.unit() < 0.5 { -32768.0 + 2f64.powi(-37) } else { big },
+                (_, true) => (r.unit() - 0.5) * 65534.0,
+                (0 | 1, false) => 3.0 + r.gauss() * 2f64.powi(-8),
+                _ => -5.0 + r.gauss() * 1e-4,
+            })
+            .collect();
+        let mut a = Engine::<ZScreen>::new();
+        let mut b = Engine::<ZScreenCircuit>::new();
+        let (mut moved, mut near) = (0, 0);
+        for (i, &x) in xs.iter().enumerate() {
+            let (ha, hb, la, lb) = (a.m().hist, b.m().hist, a.m().low, b.m().low);
+            let v = *a.view();
+            a.step(&Sample::new(x).unwrap()).unwrap();
+            b.step(&Item::new(x).unwrap()).unwrap();
+            let bin = |now: &[u64], before: &[u64]| now.iter().zip(before).position(|(p, q)| p != q);
+            if bin(&a.m().hist, &ha) != bin(&b.m().hist, &hb) {
+                moved += 1;
+                let counted = a.m().low > la && b.m().low > lb;
+                if !counted {
+                    let d = x - v.mean;
+                    let z2 = d * d * v.inv_var * zscreen::pow2(-2 * v.k as i32);
+                    let close = zscreen::BOUNDS[1..].iter().any(|&b| (z2 - b).abs() <= 2e-5 * b);
+                    assert!(close, "seed {seed}, item {i}: its bin moved, not counted, z² {z2} not near a bound");
+                    near += 1;
+                }
+            }
+        }
+        assert_eq!(a.m().low, b.m().low, "seed {seed}");
+        assert!(moved > near && a.m().low > 0, "seed {seed}: the data leaves the declaration ({moved} moved, {near} near a bound, {} counted)", a.m().low);
+    }
+}
+
 /// Lanes of any width give the model's own result: it is a BSS program.
 #[test]
 fn circuit_model_is_independent_of_lanes() {
@@ -89,7 +140,7 @@ fn record_bin_is_zscreens_off_the_bounds() {
         // the f64 view, and the circuit's from the same mean and variance at
         // its widths
         let (inv_var, k) = zscreen::scale(1.0 / var);
-        let fv = zscreen::View { lo: 0, hi: 0, mean, inv_var, k, over: false };
+        let fv = zscreen::View { lo: 0, hi: 0, mean, inv_var, k, over: false, low: false };
         let cv = zscreen_circuit::View {
             lo: 0,
             hi: 0,
@@ -97,6 +148,7 @@ fn record_bin_is_zscreens_off_the_bounds() {
             inv_var: (inv_var * (1u64 << 28) as f64).floor() as i64,
             k,
             over: false,
+            low: false,
         };
         let z2 = (x - mean) * (x - mean) / var;
         let near = (0..zscreen::BINS).any(|i| {

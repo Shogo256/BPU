@@ -199,7 +199,10 @@ mod kernel {
             }
             let (max, min) = (self.get("MAXF")[0], self.get("MINF")[0]);
             debug_assert!(max < PAD_EXTREME && min > -PAD_EXTREME);
-            M { n: count as u64, s, ss, min: whole(min) as i64, max: whole(max) as i64, hist }
+            // the view is the segment's, so every item the kernel recorded
+            // was recorded under it: the kernel need not count them
+            let low = if view.low { hist.iter().sum() } else { 0 };
+            M { n: count as u64, s, ss, min: whole(min) as i64, max: whole(max) as i64, hist, low }
         }
     }
 

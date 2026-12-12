@@ -31,6 +31,14 @@ use crate::{Breach, Bss, Monoid, StepToken, Verdict};
 use core::mem::{align_of, size_of};
 use std::io::{self, Write};
 
+/// The σ zscreen declares, σ >= 2^-8 (spec/bpu.md 3.6), as the variance it
+/// bounds: Q's EWMA variance, which a long run of one value takes towards 0
+/// however wide the input is. Below it the circuit's fixed-point Q no longer
+/// gives the record f64 gives; the verdict does not read Q and holds. A run
+/// is not stopped there: M counts the items recorded under such a view
+/// (`M::low`), beside the records they made.
+pub const VAR_MIN: f64 = 1.0 / 65536.0;
+
 /// Fraction bits of the fixed-point image.
 pub const FRAC_BITS: u32 = 16;
 /// Inputs must satisfy |x| < LIMIT, so that |fx| <= 2^31 (rounding may
@@ -101,11 +109,14 @@ pub struct M {
     pub max: i64,
     /// Counts of |z| against the frozen EWMA, in [i/4, (i+1)/4).
     pub hist: [u64; BINS],
+    /// Items of `hist` recorded under a view whose EWMA variance was below
+    /// VAR_MIN, outside the declaration: their bins may differ from f64's.
+    pub low: u64,
 }
 
 impl Monoid for M {
     fn empty() -> Self {
-        M { n: 0, s: 0, ss: 0, min: i64::MAX, max: i64::MIN, hist: [0; BINS] }
+        M { n: 0, s: 0, ss: 0, min: i64::MAX, max: i64::MIN, hist: [0; BINS], low: 0 }
     }
 
     fn merge(self, o: Self) -> Self {
@@ -120,6 +131,7 @@ impl Monoid for M {
             min: self.min.min(o.min),
             max: self.max.max(o.max),
             hist,
+            low: self.low + o.low,
         }
     }
 }
@@ -149,6 +161,9 @@ pub struct View {
     /// M has passed the declared count EXACT_MAX_N: the view admits no item
     /// (`Bss::admits`), and its bounds are NO_BOUND's.
     pub over: bool,
+    /// The record reads a variance below VAR_MIN (and above 0: with none
+    /// there is no record).
+    pub low: bool,
 }
 
 /// The largest |k| the view takes: the circuit's 64.28 cells hold 2^±31.
@@ -231,11 +246,11 @@ impl Bss for ZScreen {
     type Q = Q;
     type View = View;
 
-    // M: s, ss (i128) + n, min, max (8 bytes each) + hist, padded to i128's alignment;
+    // M: s, ss (i128) + n, min, max, low (8 bytes each) + hist, padded to i128's alignment;
     // Q: mean, var, seen;
-    // View: lo, hi, mean, inv_var, and k and over padded to 8.
+    // View: lo, hi, mean, inv_var, and k, over and low padded to 8.
     const RESIDENT: usize =
-        round_up(2 * size_of::<i128>() + (3 + BINS) * 8, align_of::<i128>()) + 3 * 8 + 5 * 8;
+        round_up(2 * size_of::<i128>() + (4 + BINS) * 8, align_of::<i128>()) + 3 * 8 + 5 * 8;
 
     // Provisional (OPEN-7): the largest measured E whose verdicts differ from
     // E = 1 on under 0.01% of items, zscreen's declared tolerance, with the
@@ -250,7 +265,8 @@ impl Bss for ZScreen {
         let (lo, hi) = bounds(m);
         let inv = 1.0 / q.var;
         let (inv_var, k) = if q.seen > 0 && q.var > 0.0 && inv.is_finite() { scale(inv) } else { (0.0, 0) };
-        View { lo, hi, mean: q.mean, inv_var, k, over: m.n > EXACT_MAX_N }
+        let low = inv_var != 0.0 && q.var < VAR_MIN;
+        View { lo, hi, mean: q.mean, inv_var, k, over: m.n > EXACT_MAX_N, low }
     }
 
     fn admits(v: &View) -> Result<(), Breach> {
@@ -263,7 +279,7 @@ impl Bss for ZScreen {
 
     fn contribute(_: &View, x: &Sample) -> M {
         let f = x.fx as i128;
-        M { n: 1, s: f, ss: f * f, min: x.fx, max: x.fx, hist: [0; BINS] }
+        M { n: 1, s: f, ss: f * f, min: x.fx, max: x.fx, hist: [0; BINS], low: 0 }
     }
 
     fn record(v: &View, x: &Sample) -> M {
@@ -284,6 +300,7 @@ impl Bss for ZScreen {
         let bin = BOUNDS.iter().rposition(|&b| z2 >= b).unwrap_or(0);
         let mut m = M::empty();
         m.hist[bin] = 1;
+        m.low = u64::from(v.low);
         m
     }
 

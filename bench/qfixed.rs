@@ -65,7 +65,7 @@ fn view_fixed(q: &QFix, f: u32, circuit: bool) -> zscreen::View {
     let mean = mean28 as f64 / (1u64 << FX) as f64;
     if circuit {
         if q.seen == 0 || q.var == 0 {
-            return zscreen::View { lo: 0, hi: 0, mean, inv_var: 0.0, k: 0, over: false };
+            return zscreen::View { lo: 0, hi: 0, mean, inv_var: 0.0, k: 0, over: false, low: false };
         }
         let v = q.var as u128;
         let mut e = f % 2;
@@ -73,18 +73,18 @@ fn view_fixed(q: &QFix, f: u32, circuit: bool) -> zscreen::View {
             e += 2;
         }
         let iv = (1u128 << (e + FX)) / v;
-        return zscreen::View { lo: 0, hi: 0, mean, inv_var: iv as f64 / (1u64 << FX) as f64, k: ((e as i32 - f as i32) / 2) as i8, over: false };
+        return zscreen::View { lo: 0, hi: 0, mean, inv_var: iv as f64 / (1u64 << FX) as f64, k: ((e as i32 - f as i32) / 2) as i8, over: false, low: false };
     }
     let var = q.var as f64 / 2f64.powi(f as i32);
     let inv = 1.0 / var;
     let (inv_var, k) = if q.seen > 0 && var > 0.0 && inv.is_finite() { zscreen::scale(inv) } else { (0.0, 0) };
-    zscreen::View { lo: 0, hi: 0, mean, inv_var, k, over: false }
+    zscreen::View { lo: 0, hi: 0, mean, inv_var, k, over: false, low: false }
 }
 
 fn view_f64(q: &zscreen::Q) -> zscreen::View {
     let inv = 1.0 / q.var;
     let (inv_var, k) = if q.seen > 0 && q.var > 0.0 && inv.is_finite() { zscreen::scale(inv) } else { (0.0, 0) };
-    zscreen::View { lo: 0, hi: 0, mean: q.mean, inv_var, k, over: false }
+    zscreen::View { lo: 0, hi: 0, mean: q.mean, inv_var, k, over: false, low: false }
 }
 
 fn bin(v: &zscreen::View, x: &Sample) -> Option<usize> {

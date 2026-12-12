@@ -52,6 +52,13 @@ fn views(r: &mut Rng) -> Vec<View> {
         flat.step(&Sample::new(1.5).unwrap()).unwrap();
     }
     out.push(*flat.view());
+    // and one below the declared σ, whose records M counts (M::low)
+    let mut quiet = Engine::<ZScreen>::with_epoch(10);
+    for i in 0..40 {
+        quiet.step(&Sample::new(1.5 + 1e-4 * (i % 3) as f64).unwrap()).unwrap();
+    }
+    assert!(quiet.view().low);
+    out.push(*quiet.view());
     out
 }
 

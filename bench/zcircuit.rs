@@ -81,6 +81,7 @@ fn main() {
             for h in m.hist {
                 write!(want, " {h}").unwrap();
             }
+            write!(want, " {}", m.low).unwrap();
             writeln!(want, "\nq {} {} {}", q.mean, q.var, q.seen as u8).unwrap();
             std::fs::write(format!("{prefix}.zin"), zin).unwrap();
             std::fs::write(format!("{prefix}.zwant"), want).unwrap();
@@ -89,21 +90,41 @@ fn main() {
         }
 
         // zscreen itself, on the same items
+        // and the model again beside it, item by item: an item whose bin
+        // differs and that neither counts as recorded below the declared σ
+        // would be a record gone wrong without the report saying so
         let mut real = Engine::<ZScreen>::with_epoch(epoch);
-        let mut differ = 0;
-        for (l, c) in lines.iter().zip(verdicts.chars()) {
+        let mut beside = Engine::<ZScreenCircuit>::with_epoch(epoch);
+        let (mut differ, mut moved_items, mut moved_uncounted) = (0, 0u64, [0u64; 2]);
+        for ((l, x), c) in lines.iter().zip(&items).zip(verdicts.chars()) {
+            let (ra, ma) = (real.m().clone(), beside.m().clone());
             let v = real.step(&Sample::parse(l).unwrap()).unwrap();
+            beside.step(x).unwrap();
             if (v == Verdict::Pass) != (c == '1') {
                 differ += 1;
+            }
+            let (rb, mb) = (real.m(), beside.m());
+            let bin = |b: &bpu::workloads::zscreen::M, a: &bpu::workloads::zscreen::M| {
+                b.hist.iter().zip(&a.hist).position(|(p, q)| p != q)
+            };
+            if bin(rb, &ra) != bin(mb, &ma) {
+                moved_items += 1;
+                moved_uncounted[0] += u64::from(rb.low == ra.low);
+                moved_uncounted[1] += u64::from(mb.low == ma.low);
             }
         }
         let (a, b) = (real.m(), model.m());
         let same_m = (a.n, a.s, a.ss, a.min, a.max) == (b.n, b.s, b.ss, b.min, b.max);
         let moved: u64 = a.hist.iter().zip(&b.hist).map(|(x, y)| x.abs_diff(*y)).sum::<u64>() / 2;
         println!(
-            "{file}: {} items; verdicts differing {differ}; M but the histogram {}; histogram: at least {moved} items in another bin",
+            "{file}: {} items; verdicts differing {differ}; M but the histogram {}; histogram: at least {moved} items in another bin; recorded below the declared σ: f64 {}, model {}; items in another bin, item by item, {}, not so counted: by f64 {}, by the model {}",
             verdicts.len(),
-            if same_m { "equal" } else { "DIFFERENT" }
+            if same_m { "equal" } else { "DIFFERENT" },
+            a.low,
+            b.low,
+            moved_items,
+            moved_uncounted[0],
+            moved_uncounted[1]
         );
     }
 }

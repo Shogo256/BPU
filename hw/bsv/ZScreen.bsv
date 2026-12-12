@@ -11,6 +11,11 @@
 // declared count (n > EXACT_MAX_N) admits no item: put is never ready
 // again, refused says so, and the M of every item before stays as merged.
 //
+// A view whose Q variance is below the declared σ's, 2^-16 (and above 0,
+// so the lane records), does not stop the run: the verdict does not read
+// Q. Every item of its epoch is recorded under it, so at the merge M's low
+// count takes the segment's n (spec/bpu.md 3.6).
+//
 // The host puts items, takes one verdict per item, and calls finish at the
 // end of the stream; m and q then hold the final state. The lane's result
 // waits for its verdicts to be taken, so the host takes them as they come.
@@ -32,6 +37,7 @@ typedef UInt#(TAdd#(TLog#(Epoch), 1)) Fill;
 // The stream's M: zscreen's M at the widths the declared count n <=
 // EXACT_MAX_N + E gives (|fx| <= 2^31).
 typedef struct {
+   N low;                            // items recorded under a low view, <= n
    N n;                              // < 2^31
    S s;                              // |Σ fx|  < 2^62
    SS ss;                            //  Σ fx²  < 2^93
@@ -41,17 +47,19 @@ typedef struct {
 } MTotal deriving (Bits, Eq);
 
 function MTotal mTotalEmpty() =
-   MTotal { n: 0, s: 0, ss: 0, minF: maxBound, maxF: minBound, hist: replicate(0) };
+   MTotal { low: 0, n: 0, s: 0, ss: 0, minF: maxBound, maxF: minBound, hist: replicate(0) };
 
 // A segment's M, its sums in limbs (ZScreenLane), merged into the stream's:
-// S = SH·2^16 + SL, SS = QHH·2^32 + QHL·2^17 + QLL.
-function MTotal mergeSegment(MTotal t, M m);
+// S = SH·2^16 + SL, SS = QHH·2^32 + QHL·2^17 + QLL. Under a low view all
+// the segment's items count as recorded below the declaration.
+function MTotal mergeSegment(MTotal t, M m, Bool low);
    Int#(64) segS = (signExtend(m.sh) << 16) + signExtend(m.sl);
    Int#(95) segSS = (unpack(zeroExtend(pack(m.qhh))) << 32) + (signExtend(m.qhl) << 17)
                     + unpack(zeroExtend(pack(m.qll)));
    Int#(95) ss = unpack(zeroExtend(pack(t.ss))) + segSS;
    MTotal r = t;
    r.n = t.n + zeroExtend(m.n);
+   r.low = t.low + (low ? zeroExtend(m.n) : 0);
    r.s = t.s + truncate(segS);
    r.ss = unpack(truncate(pack(ss)));
    r.minF = min(t.minF, m.minF);
@@ -82,10 +90,16 @@ module mkZScreen(ZScreen);
    Reg#(MTotal) mt <- mkReg(mTotalEmpty);
    Reg#(Fill) len <- mkReg(1);
    Reg#(Fill) filled <- mkReg(0);
+   // the epoch's view reads a variance below 2^-16: its bits from 2^-16 up
+   // are all 0 (a NOR, as tsdetect's), and Q has a spread
+   Reg#(Bool) low <- mkReg(False);
+   function Bool lowOf(QState s) =
+      s.seen && s.variance != 0 && (s.variance >> (valueOf(QFrac) - 16)) == 0;
 
    // the first view: view(empty, init_q)
    rule init (phase == Init);
       vw.start(0, 0, 0, qq.q);
+      low <= lowOf(qq.q);
       phase <= ViewWait;
    endrule
 
@@ -107,17 +121,18 @@ module mkZScreen(ZScreen);
    endrule
 
    rule merge (phase == Drain);
-      mt <= mergeSegment(mt, lane.result);
+      mt <= mergeSegment(mt, lane.result, low);
       phase <= ViewStart;
    endrule
 
    rule startView (phase == ViewStart);
       vw.start(mt.n, mt.s, mt.ss, qq.q);
+      low <= lowOf(qq.q);
       phase <= ViewWait;
    endrule
 
    rule lastMerge (phase == Last);
-      mt <= mergeSegment(mt, lane.result);
+      mt <= mergeSegment(mt, lane.result, low);
       phase <= Done;
    endrule
 

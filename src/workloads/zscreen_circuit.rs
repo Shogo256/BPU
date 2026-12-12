@@ -74,6 +74,8 @@ pub struct View {
     pub k: i8,
     /// Past the declared count: no item is admitted.
     pub over: bool,
+    /// Q's variance is below the declared σ's, 2^-16 (and above 0).
+    pub low: bool,
 }
 
 pub struct ZScreenCircuit;
@@ -115,7 +117,7 @@ impl Bss for ZScreenCircuit {
         let over = m.n > EXACT_MAX_N;
         let mean = q.mean >> (QF - FB);
         if !q.seen || q.var == 0 {
-            return View { lo, hi, mean, inv_var: 0, k: 0, over };
+            return View { lo, hi, mean, inv_var: 0, k: 0, over, low: false };
         }
         // the least even e with 2^e >= V: 2^e/V in [1, 4)
         let mut e = 0u32;
@@ -123,7 +125,9 @@ impl Bss for ZScreenCircuit {
             e += 2;
         }
         let inv_var = ((1u128 << (e + FB)) / q.var) as i64;
-        View { lo, hi, mean, inv_var, k: ((e as i32 - QF as i32) / 2) as i8, over }
+        // the bits of the variance from 2^-16 up are all 0: a NOR in the circuit
+        let low = q.var >> (QF - 16) == 0;
+        View { lo, hi, mean, inv_var, k: ((e as i32 - QF as i32) / 2) as i8, over, low }
     }
 
     fn admits(v: &View) -> Result<(), Breach> {
@@ -136,13 +140,14 @@ impl Bss for ZScreenCircuit {
 
     fn contribute(_: &View, x: &Item) -> M {
         let f = x.fx as i128;
-        M { n: 1, s: f, ss: f * f, min: x.fx, max: x.fx, hist: [0; BINS] }
+        M { n: 1, s: f, ss: f * f, min: x.fx, max: x.fx, hist: [0; BINS], low: 0 }
     }
 
     fn record(v: &View, x: &Item) -> M {
         let mut m = M::empty();
         if v.inv_var != 0 {
             m.hist[bin(v, x.x28)] = 1;
+            m.low = u64::from(v.low);
         }
         m
     }

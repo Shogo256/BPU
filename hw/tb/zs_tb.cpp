@@ -7,7 +7,7 @@
 // is expected:
 //   verdicts <one 0/1 per item>
 //   refused <0/1>
-//   m N S SS MIN MAX H0 .. H31
+//   m N S SS MIN MAX H0 .. H31 LOW
 //   q MEAN VAR SEEN
 // and on stderr the clocks, and each wait of the host before an item
 // ("wait ITEM CLOCKS"): the clocks the epoch control held the items back.
@@ -107,7 +107,7 @@ int main(int argc, char** argv) {
          dec(getBits(w, 1058, 93, false)).c_str(), dec(getBits(w, 1025, 33, true)).c_str(),
          dec(getBits(w, 992, 33, true)).c_str());
   for (int b = 0; b < 32; b++) printf(" %s", dec(getBits(w, 31 * b, 31, false)).c_str());
-  printf("\n");
+  printf(" %s\n", dec(getBits(w, 1245, 31, false)).c_str());
   const uint32_t* q = m.q.data();
   printf("q %s %s %d\n", dec(getBits(q, 72, 57, true)).c_str(), dec(getBits(q, 1, 71, false)).c_str(), int(q[0] & 1));
   fprintf(stderr, "clocks %ld items %zu waited %ld\n", clocks, put, waitTotal);
