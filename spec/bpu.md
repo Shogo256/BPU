@@ -77,6 +77,8 @@ Inputs that do not satisfy this are rejected at run time. Grounds: if metadata i
 
 This is not essential to the model but a correction to make the model hold on top of a general-purpose allocator. On Linux / glibc it is met by making large blocks always go through mmap with `mallopt(M_MMAP_THRESHOLD, ...)`. In a hardware implementation the requirement disappears (because the storage for bulks is statically allocated).
 
+**How the software meets E-1 (2026-12-12 addendum).** Not with `mallopt`: no code calls it. The CLI's driver (`src/driver.rs`) allocates one bulk buffer and one verdict buffer of the bulk's capacity before the first bulk, and clears and refills them for every bulk, so no bulk is ever freed while the run goes on. Debug builds assert that neither buffer grows past the bulk. The ρ lanes allocate their kernel's spaces once, when the kernel is loaded. What remains per item is the line the text reader reads, a small allocation, not a bulk. So E-1 is met by never freeing a bulk, not by how the allocator returns freed memory; an input path that frees bulks (another adapter, a different driver) would need E-1 again. The memory measurements of [open.md](open.md) Measurement 23 ran on this driver.
+
 ## 3.5 Hardware structure
 
 ```
