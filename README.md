@@ -25,7 +25,7 @@ M = D / N + R      D: total input   N: number of bulks   R: resident state (a co
 | `hw/` | The circuits: Bluespec control (`hw/bsv/`), ρ programs compiled to circuits (`hw/rho/`), Verilator testbenches (`hw/tb/`), and the build, synthesis and place-and-route scripts |
 | `tests/` | Rust tests: the BSS invariants, lanes, and software against the circuit models |
 | `bench/` | Measurement programs; each one's use is in its header and in the reproduction notes of [spec/open.md](spec/open.md) |
-| `rtl/`, `proof/` | Empty: reserved |
+| `rtl/`, `proof/` | Empty: reserved (the circuits are in `hw/`) |
 
 ## Development environment
 

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
 # Build the lane's Verilator testbench in $OUT (default hw/build), after
 # hw/build.sh. Run inside the dev shell.
 set -euo pipefail

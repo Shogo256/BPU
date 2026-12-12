@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
 # Synthesize the lane for ECP5 in $OUT (default hw/build), after
 # hw/build.sh, and print each module's storage: modules are kept apart
 # (-noflatten) so state and path can be counted apart (spec/bpu.md 5.2).

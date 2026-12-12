@@ -1,4 +1,5 @@
 {
+    /* SPDX-License-Identifier: AGPL-3.0-only */
     /* zscreen contribute, one frame of 64 items: the low 16-bit limb of FX.
        Whole numbers at 34.0, a narrow cell for a small, fast product
        (spec/open.md OPEN-5). The limbs split FX by truncation toward zero:

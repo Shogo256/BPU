@@ -432,3 +432,5 @@ F-3 starts by synthesizing a circuit ρ emits once and looking at the storage el
 ## 13. License and commercial offering
 
 Dual license: AGPL-3.0 + commercial. The commercial contact is Ackermann Computing (the same contact as for Occam, ρ, and Basis). The public scope is the spec, the ρ subset, and the software implementation. The public scope of the RTL will be decided at the time of F-3.
+
+**The RTL is public (decided, 2026-12-12).** The circuits in `hw/` (the Bluespec control, the ρ programs compiled to circuits, the testbenches, and the build, synthesis and place-and-route scripts) are published under the same dual license, AGPL-3.0 and commercial, as the rest. `rtl/` was the place reserved for the RTL; the circuits were built in `hw/` during F-3, and `rtl/` stays empty. The repository went public on GitHub (Shogo256/BPU) the same day.

@@ -1,4 +1,5 @@
 {
+    /* SPDX-License-Identifier: AGPL-3.0-only */
     /* zscreen, the M side: contribute, record and decide over one segment
        of ROWS items, all reading the same frozen view (spec/bss.md 2.3).
        The sequential core (advance) and view stay in Rust (DESIGN-2).

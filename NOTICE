@@ -9,5 +9,5 @@ BPU is available under either of two licenses:
 Ackermann Computing is the name Shogo Toda does business under; the
 licensor, under either license, is Shogo Toda.
 
-The specification, the ρ subset and the software implementation are public.
-Whether and how the RTL (rtl/) is published is decided at stage F-3.
+The specification, the ρ subset, the software implementation and the
+circuits (hw/: the RTL) are public, under either license above.
