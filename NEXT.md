@@ -109,8 +109,8 @@ These are not tasks. They are things not to claim until they are measured.
   - on the fixed-point model or the circuit;
   - for non-normal noise;
   - for autocorrelated noise.
-- **Memory at 1 billion items.** Measured for zscreen and aggregate only, on this Linux
-  machine only.
+- **Memory at 1 billion items.** Measured for zscreen only; tsdetect, topk and aggregate
+  were run to 100 million. On this Linux machine only (spec/open.md Measurement 23).
 - **Other devices.** No FPGA other than ECP5 has been measured.
 - **The extra 352 FFs in aggregate.** Attributed to yosys's EBR collision handling.
   Conjecture, not verified.
