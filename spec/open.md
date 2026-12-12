@@ -698,8 +698,37 @@
       - 手がかり 1: `tsdetect.rs` の注釈は「h = 5 なら雑音だけで約 465 件ごと（両側）、h = 8 でまれにする」と書くが、h = 8 での件数は書いていない。
       - 手がかり 2: F-2 のころに「100 万件あたり約 70 回の誤報」と記録したはず、という指摘があった（約 14,000 件ごと）。このリポジトリの spec・注釈・コミットの見出しを探したが、その記録は見つからなかった。見つからないことは、記録がなかったことを意味しない。
       - 見立て（確かめていない）: K = 0.5、h = 8 の CUSUM を真の σ で動かした場合の Siegmund 近似は、両側でおよそ 1 万件ごと。実測 20 で見た 2,000〜4,000 件ごとは、それより数倍多い。差の候補は、σ が真値でなく EWMA の推定であること（実測 20 の条件は σ_min の 1.1〜1.5 倍で、推定の揺れを含む）、解除の閾値 L、測っている対象（警報の立ち上がり回数か、警報中の件数か）の違い。どれかは区別していない。
+    - **突き合わせの結果（2026-12-12、実測 21）**: 「2,000〜4,000 件ごと」は誤りだった。tsdetect の誤報は約 13,000 件に 1 回（100 万件あたり 76 回）で、上の「約 70 回」とほぼ合う。読み違えた理由は、シード 172 の最後の 100 万件を数え直すとわかる。警報の立ち上がりは 93 回（約 10,800 件に 1 回）だったが、止まる直前の 3 回だけが約 2,000 件の間隔で並んでいて、その並びを全体の頻度と読んだ。上に挙げた差の候補 3 つは、どれも原因ではなかった。
 
-- **再現**: 実測 3〜5 は `nix develop` の中で `hw/build.sh`（rhoc は `$RHOC` か PATH、行数は `ROWS`、出力先は `OUT`）、`hw/tb/sim.sh`、`hw/tb/check_lane.py`、`hw/synth.sh` で再現できる。実測 6・7 は、それに加えて `TOP=1 hw/tb/sim.sh` と `hw/pnr.sh`（`FREQ`、`SEED`）。実測 1 は `rhoc rho/zscreen.rho --emit-sv DIR --fixed 64.16 --explain` と、生成される Verilator ハーネス、`yosys -p "read_verilog -sv rho_kernel.sv; synth_ecp5 -top rho_kernel; stat"` で再現できる。実測 2 の試作はリポジトリに入れていない。 実測 10 は、`hw/build.sh` の後、`cargo run --release --example qfixed -- FILE --trace 40 PREFIX` で入力と期待値を書き、`Q=1 hw/tb/sim.sh` が出す実行ファイルに `PREFIX.in` を与えて、出力を `PREFIX.want` と比べる。配置配線は `Q=1 hw/pnr.sh`。 実測 11 は、同じ `--trace 40` が書く `PREFIX.vin` と `qfixed --view-edges PREFIX` を、`VIEW=1 hw/tb/sim.sh` が出す実行ファイルに与えて `PREFIX.vwant` と比べる。配置配線は `VIEW=1 hw/pnr.sh`。 実測 12 は、`hw/build.sh`（`EPOCH`、`EXACT_MAX_N` で境界と上限を下げられる）の後、`cargo run --release --example zcircuit -- FILE --trace PREFIX [--epoch E] [--limit L]` で入力と期待値を書き、`ZS=1 hw/tb/sim.sh` が出す実行ファイルに `PREFIX.zin` を与えて `PREFIX.zwant` と比べる。配置配線は `ALL=1 hw/pnr.sh`。 実測 14 は `cargo run --release --example tsfixed -- FILE... --frac ...`。実測 15 は、`hw/build.sh` の後、`tsfixed FILE --trace PREFIX` で入力と期待値を書き、`TSQ=1 hw/tb/sim.sh` が出す実行ファイルに `PREFIX.tin` を与えて `PREFIX.twant` と比べる。配置配線は `TSQ=1 hw/pnr.sh`。 実測 16 は、`hw/build.sh`（`SEG` で区間を下げられる）の後、`cargo run --release --example tscircuit -- FILE --trace PREFIX` で入力と期待値を書き、`TS=1 hw/tb/sim.sh` が出す実行ファイルに `PREFIX.sin` を与えて `PREFIX.swant` と比べる。配置配線は `TS=1 hw/pnr.sh`。 実測 17 は、`hw/build.sh` の後、`cargo run --release --example topkcircuit -- FILE --trace PREFIX` で入力と期待値を書き、`TOPK=1 hw/tb/sim.sh` が出す実行ファイルに `PREFIX.kin` を与えて `PREFIX.kwant` と比べる。配置配線は `TOPK=1 hw/pnr.sh`。 実測 18 は、`hw/build.sh`（`AGG_STALL=1` で待つ版、`AGG_FF=1` でレジスタ版）の後、`cargo run --release --example aggcircuit -- FILE --trace PREFIX` で入力と期待値を書き、`AGG=1 hw/tb/sim.sh` が出す実行ファイルに `PREFIX.ain` を与えて（`--gaps` でホストがときどき休む）、出力を `PREFIX.awant` と比べる。配置配線は `AGG=1 hw/pnr.sh`。 実測 19 は、実測 16 と同じ手順（`tscircuit` は止まった位置と理由、2 つの分散の差、2⁻¹⁶ への最接近も出す）。件数の上限は `TS_MAX_N=1000` のビルドと `--limit 1000`。 実測 20 は `cargo run --release --example sigmargin -- --seeds 400 --max 100000000`（`--m` で倍率、`--show` で止まった位置、`--replay SEED --m M --to N` で再生）。
+- **実測 21: 正規分布の雑音で tsdetect が立てる誤報**（2026-12-12、`bench/falsealarm.rs`）。
+  - **方法**: 同じ乱数の流れを 7 つの検出器に読ませ、警報の立ち上がり（切→入）を数えた。16 シード × 3,000 万件、warm-up の後だけを数える。
+    - tsdetect そのもの（f64 の Q、`chain_q`）
+    - その写し（Newton の 2 段の代わりに平方根）
+    - 写しの基準線を本当の平均と σ に置き換えたもの
+    - 平均だけ EWMA のもの
+    - σ だけ EWMA のもの
+    - 警報で両方の和を 0 に戻し、すぐ解除するもの（教科書の再始動）
+    - 本当の σ と再始動を合わせた、教科書どおりの CUSUM
+  - **結果**（100 万件あたりの立ち上がり / 立ち上がりの間の平均件数）:
+
+    | 検出器 | 回 / 100 万件 | 間の件数 |
+    |---|---|---|
+    | tsdetect | 76.3 | 13,098 |
+    | 写し | 76.3（tsdetect と全シードで同数） | 13,098 |
+    | 本当の平均と σ | 104.2 | 9,598 |
+    | 平均だけ EWMA | 88.4 | 11,312 |
+    | σ だけ EWMA | 91.8 | 10,888 |
+    | 再始動 | 76.4 | 13,081 |
+    | 教科書どおり | 104.4 | 9,578 |
+
+    Siegmund の近似は、片側の ARL が 19,112 件、両側でおよそ 9,556 件。教科書どおりの CUSUM の測定（9,578 件）とは 0.2% の差で合った。σ を 2⁻⁸ の 1.25 倍、1.56 倍、16 倍、256 倍にしても、数は 1 回も変わらなかった（8 シード × 100 万件）。CUSUM が σ の単位で動くので、そうなるはずのもの。警報 1 回の長さは平均 18 件で、警報中の件数は全体の 0.14%。
+  - **読み方**:
+    - ヒステリシス（L で解除）は立ち上がりの数を変えない（76.3 と 76.4）。
+    - EWMA の基準線は、誤報を増やすのではなく、約 1.37 倍まれにする。平均と σ がほぼ半分ずつ効いている（それぞれ約 1.15〜1.18 倍、掛け合わせて約 1.37 倍）。
+    - 見立て（確かめていない）: 和を押し上げる同じ大きな偏りが、平均をその向きへ引き寄せ、σ の推定も広げて閾値 H·σ を上げる。そのため、和が閾値に届きにくくなる。
+  - **測っていないこと**: 正規分布以外の雑音、自己相関のある雑音、固定小数点の模型と回路での数（f64 と同じだと読まないこと。ただし、実測 19 では回路と模型の判定が一致している）。
+
+- **再現**: 実測 3〜5 は `nix develop` の中で `hw/build.sh`（rhoc は `$RHOC` か PATH、行数は `ROWS`、出力先は `OUT`）、`hw/tb/sim.sh`、`hw/tb/check_lane.py`、`hw/synth.sh` で再現できる。実測 6・7 は、それに加えて `TOP=1 hw/tb/sim.sh` と `hw/pnr.sh`（`FREQ`、`SEED`）。実測 1 は `rhoc rho/zscreen.rho --emit-sv DIR --fixed 64.16 --explain` と、生成される Verilator ハーネス、`yosys -p "read_verilog -sv rho_kernel.sv; synth_ecp5 -top rho_kernel; stat"` で再現できる。実測 2 の試作はリポジトリに入れていない。 実測 10 は、`hw/build.sh` の後、`cargo run --release --example qfixed -- FILE --trace 40 PREFIX` で入力と期待値を書き、`Q=1 hw/tb/sim.sh` が出す実行ファイルに `PREFIX.in` を与えて、出力を `PREFIX.want` と比べる。配置配線は `Q=1 hw/pnr.sh`。 実測 11 は、同じ `--trace 40` が書く `PREFIX.vin` と `qfixed --view-edges PREFIX` を、`VIEW=1 hw/tb/sim.sh` が出す実行ファイルに与えて `PREFIX.vwant` と比べる。配置配線は `VIEW=1 hw/pnr.sh`。 実測 12 は、`hw/build.sh`（`EPOCH`、`EXACT_MAX_N` で境界と上限を下げられる）の後、`cargo run --release --example zcircuit -- FILE --trace PREFIX [--epoch E] [--limit L]` で入力と期待値を書き、`ZS=1 hw/tb/sim.sh` が出す実行ファイルに `PREFIX.zin` を与えて `PREFIX.zwant` と比べる。配置配線は `ALL=1 hw/pnr.sh`。 実測 14 は `cargo run --release --example tsfixed -- FILE... --frac ...`。実測 15 は、`hw/build.sh` の後、`tsfixed FILE --trace PREFIX` で入力と期待値を書き、`TSQ=1 hw/tb/sim.sh` が出す実行ファイルに `PREFIX.tin` を与えて `PREFIX.twant` と比べる。配置配線は `TSQ=1 hw/pnr.sh`。 実測 16 は、`hw/build.sh`（`SEG` で区間を下げられる）の後、`cargo run --release --example tscircuit -- FILE --trace PREFIX` で入力と期待値を書き、`TS=1 hw/tb/sim.sh` が出す実行ファイルに `PREFIX.sin` を与えて `PREFIX.swant` と比べる。配置配線は `TS=1 hw/pnr.sh`。 実測 17 は、`hw/build.sh` の後、`cargo run --release --example topkcircuit -- FILE --trace PREFIX` で入力と期待値を書き、`TOPK=1 hw/tb/sim.sh` が出す実行ファイルに `PREFIX.kin` を与えて `PREFIX.kwant` と比べる。配置配線は `TOPK=1 hw/pnr.sh`。 実測 18 は、`hw/build.sh`（`AGG_STALL=1` で待つ版、`AGG_FF=1` でレジスタ版）の後、`cargo run --release --example aggcircuit -- FILE --trace PREFIX` で入力と期待値を書き、`AGG=1 hw/tb/sim.sh` が出す実行ファイルに `PREFIX.ain` を与えて（`--gaps` でホストがときどき休む）、出力を `PREFIX.awant` と比べる。配置配線は `AGG=1 hw/pnr.sh`。 実測 19 は、実測 16 と同じ手順（`tscircuit` は止まった位置と理由、2 つの分散の差、2⁻¹⁶ への最接近も出す）。件数の上限は `TS_MAX_N=1000` のビルドと `--limit 1000`。 実測 20 は `cargo run --release --example sigmargin -- --seeds 400 --max 100000000`（`--m` で倍率、`--show` で止まった位置、`--replay SEED --m M --to N` で再生）。 実測 21 は `cargo run --release --example falsealarm -- --seeds 16 --items 30000000`（`--sigma` で入力の σ）。
 
 ### ρ への要求（F-2 中に BPU から出たもの、2026-12-10 時点）
 

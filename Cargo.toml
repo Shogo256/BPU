@@ -62,3 +62,7 @@ path = "bench/aggcircuit.rs"
 [[example]]
 name = "sigmargin"
 path = "bench/sigmargin.rs"
+
+[[example]]
+name = "falsealarm"
+path = "bench/falsealarm.rs"

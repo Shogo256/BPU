@@ -69,7 +69,9 @@ const RECIP: [f64; SPAN] = {
 pub const K: f64 = 0.5;
 /// Alarm threshold, in σ. With K = 0.5 the textbook h = 5 alarms on pure
 /// noise about every 465 items (two-sided); h = 8 makes that rare and
-/// costs a couple of items of delay on a shift of a few σ.
+/// costs a couple of items of delay on a shift of a few σ. Measured on
+/// Gaussian noise, tsdetect alarms about once in 13,000 items; the textbook
+/// CUSUM with the true σ, once in 9,600 (spec/open.md, 実測 21).
 pub const H: f64 = 8.0;
 /// Release threshold, in σ (hysteresis: L < H).
 pub const L: f64 = 1.0;
