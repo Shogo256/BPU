@@ -5,20 +5,83 @@
        └─────┘
 ```
 
-**BOUNDED PROCESSING UNIT**: the Bounded-State Stream (BSS) model of computation, and a unit that runs it.
+**BOUNDED PROCESSING UNIT**: a stream filter whose memory and worst-case time per item are fixed before it runs.
 
-It defines a form of computation whose resident memory does not grow as the total input grows, and enforces that form through types and hardware structure.
+A BPU reads an unbounded stream one item at a time, decides for each item whether it passes or is dropped, and keeps statistics as it goes. However much data flows through, it holds the same amount of state: a size fixed at compile time, independent of the input. It is meant to stand in front of heavier processing (a GPU, a database, a downlink) and cut down what reaches it.
+
+The form of computation it runs is called **BSS** (Bounded-State Streaming). This repository holds the model's definition, a software implementation in Rust, and circuits for an FPGA.
 
 ```
 M = D / N + R      D: total input   N: number of bulks   R: resident state (a compile-time constant)
 ```
+
+Memory is D/N for the bulk being read plus R. Grow D and split it into proportionally more bulks, and memory stays at R. Capacity is planned by arithmetic, not by measurement.
+
+## What kind of unit
+
+Not a general-purpose processor and not an accelerator in the GPU sense. A GPU is made to compute fast and grows its resources with the data; a BPU fixes its resources and is made to be **predictable**.
+
+A BPU program (a *workload*) splits its state in two, and the hardware follows that split:
+
+| Part | What it is | Where it runs |
+|---|---|---|
+| **M** | The associative part: counts, sums, histograms, top K, min and max. Any split of the stream, merged in any grouping, gives the same bits | Parallel lanes, combined by a merge tree |
+| **Q** | The order-dependent part: moving averages, online baselines, state machines | One small sequential core |
+| **View** | A small value made from (M, Q) at epoch boundaries (every E items) | Copied to every lane; the per-item verdicts read only this |
+
+Each item passes through four functions: `contribute` and `record` add to M, `decide` gives the verdict, `advance` updates Q. They may only add, subtract, multiply, compare, shift, take min and max. Division, square root, exp and log never run per item; they run once per epoch, in `view`, or at the end, in `finalize`.
+
+The rules are enforced, not trusted: the state's size is a compile-time assertion, no function that writes Q can read M (the types do not allow it), and only one function can advance Q, so no lane can skip, repeat or reorder items. The result does not depend on the number of lanes or the bulk size: same input, same bits.
+
+Each workload also **declares** what it handles (value range, the smallest σ, the largest item count). Outside the declaration it does not go on silently: it stops with an error if a verdict could break, and counts what it recorded outside the declaration if only a record's precision would drop ([spec/bpu.md](spec/bpu.md) 3.6).
+
+## What it can and cannot do
+
+**Can:**
+
+- Pick out of a stream the items that meet a condition, where the condition may depend on everything seen so far (for example: more than K standard deviations from the mean so far).
+- Compute statistics over data flowing past: per-key count, mean, standard deviation, min and max; histograms.
+- Narrow candidates for heavy downstream work (keep what could be in the top K).
+- Detect anomalous stretches in a time series (a CUSUM against an online baseline).
+- Run the same program in software and as a circuit and get the same results, checked bit for bit.
+
+**Cannot:**
+
+- Look back at past items. An item is gone once it is decided; whatever must be remembered has to be folded into the fixed-size state. Anything that needs random access to the past, or memory that grows with the data, is out.
+- Train models by backpropagation, or search a whole graph (combinatorial optimization). It can be the stage that narrows candidates for a solver, but not the solver.
+- Explain why an item was dropped, unless the workload folds that into its state itself.
+- Decide each item against the very latest state. Verdicts read the View frozen at the last epoch boundary, so they can lag by up to E items; each workload declares how much lag it tolerates.
+- Be fast for every workload. Memory is fixed for all; time per item depends on how deep the workload's Q is. On an ECP5-85k (from place and route; not yet run on a board):
+
+  | Workload | What it does | Software state | Clocks per item | Items per second |
+  |---|---|---|---|---|
+  | aggregate | Per-key count, mean, sd, min, max | 4,096 B | 1 | about 60 million |
+  | topk | Candidates for the top 32 scores | 280 B | 1.016 | about 110 million |
+  | zscreen | Pass items far from the distribution so far | 384 B | 1.34 | about 36.5 million |
+  | tsdetect | Anomalous stretches of a time series | 107 B | 11.25 (15 at worst) | about 2.7 million |
+
+## Where it fits
+
+Wherever data keeps arriving and only a fixed amount can be held:
+
+| Area | Use | Why a BPU |
+|---|---|---|
+| Satellites | Choosing on orbit what to send down | Memory, power and downlink are fixed; no dynamic allocation after start-up; small state is cheap to make redundant |
+| Finance | Risk metrics and anomalous orders over trade and order-book streams | The worst-case time is known in advance |
+| Telecommunications | Flow analysis, extracting anomalous flows | The same program compiles from ρ to an FPGA circuit |
+| Manufacturing | Anomaly detection on sensor streams | Fits standards that forbid dynamic allocation |
+| Observation | Front-end filters for astronomy and particle physics | The decision to discard is made the moment data leaves the instrument |
+
+## Status
+
+F-3 (circuits and differential verification): all four workloads run end to end as circuits, and each is checked against the software, with what it matched stated per output. Next is F-4: running on an FPGA board and measuring the reduction ratio and throughput there ([spec/bpu.md](spec/bpu.md) 12).
 
 ## Layout
 
 | Path | Contents |
 |---|---|
 | [spec/bss.md](spec/bss.md) | The computation model |
-| [spec/bpu.md](spec/bpu.md) | The unit: memory model, operation set, invariants, verification, roadmap |
+| [spec/bpu.md](spec/bpu.md) | The unit: memory model, operation set, numeric representation, invariants, verification, roadmap |
 | [spec/open.md](spec/open.md) | Open questions, design issues and the measurement log |
 | `src/` | The Rust core (the `Bss` trait and the engine), the CLI, and the four workloads with their fixed-point circuit models |
 | `rho/` | The M side of zscreen as a ρ kernel (the `rho` feature) |
@@ -27,35 +90,24 @@ M = D / N + R      D: total input   N: number of bulks   R: resident state (a co
 | `bench/` | Measurement programs; each one's use is in its header and in the reproduction notes of [spec/open.md](spec/open.md) |
 | `rtl/`, `proof/` | Empty: reserved (the circuits are in `hw/`) |
 
-## Development environment
-
-```bash
-nix develop        # or nix-shell
-```
-
-ρ ([Rho_Lang](https://github.com/Shogo256/Rho_Lang)) is treated as the product of a separate repository.
-
 ## Use
 
 ```bash
+nix develop        # or nix-shell: Rust, Bluespec, Verilator, yosys, nextpnr
 cargo build --release
 ./target/release/bpu list
 ./target/release/bpu run zscreen data.txt --bulk 4096 > passed.txt
 cargo test
 ```
 
-To run the M side as the ρ kernel, build with the `rho` feature. `rhoc` is taken from `$RHOC` or PATH.
+`bpu run` reads one item per line and writes the items that pass to stdout. To run the M side as the ρ kernel ([Rho_Lang](https://github.com/Shogo256/Rho_Lang), a separate repository), build with the `rho` feature; `rhoc` is taken from `$RHOC` or PATH:
 
 ```bash
 RHOC=/path/to/rhoc cargo build --release --features rho
 RHOC=/path/to/rhoc cargo test --features rho
 ```
 
-The circuits are built and simulated in the development shell with `hw/build.sh` and `hw/tb/sim.sh`, and placed on an ECP5 with `hw/pnr.sh`; the steps for each measurement are in [spec/open.md](spec/open.md).
-
-## Status
-
-F-3 (RTL and differential verification): all four workloads (zscreen, tsdetect, topk, aggregate) run end to end as circuits, and each is checked against the software, with what it matched stated per output ([spec/bpu.md](spec/bpu.md) 12).
+The circuits are built and simulated with `hw/build.sh` and `hw/tb/sim.sh`, and placed on an ECP5 with `hw/pnr.sh`; the steps for each measurement are in [spec/open.md](spec/open.md).
 
 ## License
 
