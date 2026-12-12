@@ -100,7 +100,7 @@ Wherever data keeps arriving and only a fixed amount can be held:
 
 ## Status
 
-F-3 (circuits and differential verification): all four workloads run end to end as circuits, and each is checked against the software, with what it matched stated per output. Next is F-4: running on an FPGA board and measuring the reduction ratio and throughput there ([spec/bpu.md](spec/bpu.md) 12).
+F-3 (circuits and differential verification) closed on 2026-12-12: all four workloads run end to end as circuits, and each is checked against the software, with what it matched stated per output and the limits of the check written down. Next is F-4: running on an FPGA board and measuring the reduction ratio and throughput there ([spec/bpu.md](spec/bpu.md) 12).
 
 ## Layout
 

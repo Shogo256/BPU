@@ -4,34 +4,17 @@ Written 2026-12-12, at f3edb70. This is a working list, not a record: rewrite it
 items are done. Dated records stay in [spec/bpu.md](spec/bpu.md) and
 [spec/open.md](spec/open.md), with dated addenda.
 
-Order: close F-3 on paper (1), then F-4 (2). The rest (3, 4) waits for a reason to start.
+Order: F-3 is closed on paper (1); next is F-4 (2). The rest (3, 4) waits for a reason to start.
 
 ---
 
-## 1. Close F-3 on paper (small, do first)
+## 1. Close F-3 on paper — done (2026-12-12)
 
-All four workloads are circuits and are checked against the software
-([bpu.md](spec/bpu.md) 12, [open.md](spec/open.md) DESIGN-8, Measurements 10–18, 22).
-But the spec never says F-3 is finished. The latest status paragraph,
-"Where F-3 stands and what remains (2026-12-11)", still opens with "F-3 is not finished".
-The README already says "Next is F-4".
-
-- [ ] Add a dated addendum to bpu.md 12: "End of F-3". Go through the completion condition
-      in the roadmap table one clause at a time, for each workload:
-  - The circuit matches the software on all test vectors. Say per output what it matched:
-    the f64 code or the fixed-point model.
-  - The FF count in the synthesis report matches the hardware R (3.1).
-  - Path storage (pipelines, FIFOs) is in a separate column and does not grow with the
-    item count.
-
-  Where a clause was not shown for a workload, say so. Do not count it as met. As at the
-  end of F-2, the stage can close without meeting every clause, if the reason is written
-  down.
-- [ ] **OPEN-4 (lane count).** At the end of F-2 it said "the count is decided in F-3",
-      and it has not been decided. Every circuit today has one lane. Either decide it with
-      the F-3 numbers, or carry it to F-4 and say why. The likely reason: the count depends
-      on where the bottleneck is on a real board, and the host link may be it.
-- [ ] Update the README's status line if the wording changes.
+The "End of F-3" addendum is in [bpu.md](spec/bpu.md) 12. It goes through the three
+clauses per workload, with the limits. tsdetect's FFs were measured against its declared
+widths for it ([open.md](spec/open.md) Measurement 24). OPEN-4 is carried over to F-4.
+Left from it, for the redundant-code cleanup (3): the dead `inAlarm` field of `mt` in
+`hw/bsv/TsDetect.bsv`.
 
 ## 2. F-4: FPGA demonstration
 
@@ -97,7 +80,7 @@ fraction the front end narrowed it") and the throughput come out as numbers.**
 
 ### Things F-4 may decide on the way
 
-- OPEN-4 lane count, if it was carried over (see 1).
+- OPEN-4 lane count (carried over from F-3; see 1).
 - Whether tsdetect's 2.7 million items/s matters. Q speed is on hold until a requirement
   appears (open.md DESIGN-8). A demo is not a requirement; a user is.
 
