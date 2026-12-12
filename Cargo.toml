@@ -58,3 +58,7 @@ path = "bench/topkcircuit.rs"
 [[example]]
 name = "aggcircuit"
 path = "bench/aggcircuit.rs"
+
+[[example]]
+name = "sigmargin"
+path = "bench/sigmargin.rs"
