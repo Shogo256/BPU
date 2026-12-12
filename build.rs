@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! With the `rho` feature: compile rho/zscreen.rho with rhoc into a static
 //! library, link it, and hand its row count to the crate as
 //! BPU_ZSCREEN_ROWS, so the exactness limit on rows is checked at compile

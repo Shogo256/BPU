@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! Bulk driver: reads the input a bulk at a time into one buffer, runs it
 //! through the engine and its lanes, and writes the items that pass.
 //!

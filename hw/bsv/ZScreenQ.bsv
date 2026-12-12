@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 // zscreen's Q as a circuit: the EWMA mean and variance that advance keeps,
 // in fixed point with 40 fraction bits (spec/bpu.md 3.6: σ >= 2^-8).
 //

@@ -111,4 +111,4 @@ The circuits are built and simulated with `hw/build.sh` and `hw/tb/sim.sh`, and 
 
 ## License
 
-AGPL-3.0 and a commercial license (dual licensing). See [NOTICE](NOTICE).
+All rights reserved. The repository is published to be read; using it in any way needs a commercial license from the copyright holder. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

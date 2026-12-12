@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! topk — the top K of a stream, as a front filter (OPEN-1 workload (d),
 //! first cut).
 //!

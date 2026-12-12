@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! OPEN-3's premise for every workload: the bulk size changes neither the
 //! output nor the state (zscreen's own test is in tests/core.rs). Bulk
 //! sizes below, at and above each epoch length, and odd ones that cut

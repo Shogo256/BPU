@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! tsdetect — anomaly detection on a time series (OPEN-1 workload (c),
 //! first cut).
 //!

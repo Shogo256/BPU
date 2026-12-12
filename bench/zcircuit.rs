@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! F-3: zscreen end to end, the circuit's model against zscreen itself, and
 //! the circuit's test.
 //!

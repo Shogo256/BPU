@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 // topk end to end as a circuit: the top K scores, the epoch control of
 // spec/bss.md 2.3, and the verdicts. What Engine::run does for TopK.
 //

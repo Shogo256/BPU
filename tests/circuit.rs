@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! zscreen's circuit model (src/workloads/zscreen_circuit.rs) against
 //! zscreen: what does not read Q must be equal, item for item.
 

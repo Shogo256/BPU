@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 // tsdetect's Q as a circuit: the baseline (mean, variance), the two CUSUMs,
 // the alarm and y ≈ 1/√var, at 40 fraction bits (spec/bpu.md 3.6: σ >=
 // 2^-8), as bench/tsfixed.rs mirrors it in Rust.

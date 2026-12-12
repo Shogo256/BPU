@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! zscreen — screening against the distribution seen so far (OPEN-1
 //! workload (b), first cut).
 //!

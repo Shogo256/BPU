@@ -1,5 +1,5 @@
 {
-    /* SPDX-License-Identifier: AGPL-3.0-only */
+    /* SPDX-License-Identifier: LicenseRef-Proprietary */
     /* zscreen decide, one frame of 64 items: the item passes when FX > HI or
        FX < LO. The view (LO, HI) comes in on every row, so nothing is
        stretched and the circuit keeps no replay memory (spec/open.md DESIGN-8).

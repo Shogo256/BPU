@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! Properties of the BSS core (spec/bpu.md 5.1).
 
 use bpu::driver::{self, TextItem};

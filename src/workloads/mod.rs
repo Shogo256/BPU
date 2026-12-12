@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! Workloads written against the BSS core. The four of OPEN-1 land here in F-2.
 
 pub mod aggregate;

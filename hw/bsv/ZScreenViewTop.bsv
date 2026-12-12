@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 // The view behind 32-bit ports, to place it on a device alone (hw/pnr.sh
 // VIEW=1): its own ports take 534 bits, past the package's pins. The host
 // writes M and Q a word at a time, starts the view, and reads it a word at a

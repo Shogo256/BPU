@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! F-3: topk's circuit test (hw/bsv/TopK.bsv, hw/tb/topk_tb.cpp), from topk
 //! itself: its M and verdicts are whole numbers, so there is no model
 //! between, and the circuit must put out exactly what Rust's TopK does.

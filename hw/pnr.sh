@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-Proprietary
 # Place and route the lane behind its 32-bit ports (mkZScreenLaneTop) on an
 # ECP5-85k, after hw/build.sh, and print the use of the device and the
 # highest clock nextpnr finds. Pins are left unconstrained: the aim is the

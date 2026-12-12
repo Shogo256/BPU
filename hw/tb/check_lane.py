@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-Proprietary
 # Feeds segments to the lane's testbench and checks verdicts and M against
 # Rust's semantics (src/workloads/zscreen.rs): contribute, record, decide
 # over one segment with a fixed view, as RustLanes::segment computes them.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! OPEN-5: which state fields can leave f64, for f32 or fixed point,
 //! without changing what the workload decides; and whether tsdetect's
 //! square root can become a Newton step (OPEN-2).

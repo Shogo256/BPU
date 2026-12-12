@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! How much margin tsdetect's input σ needs over its declared σ >= 2^-8
 //! (spec/bpu.md 3.6): the chance that a run of N items stops (Breach::Sigma),
 //! for input σ = m·2^-8, predicted and measured.

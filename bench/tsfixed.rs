@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! F-3: tsdetect's Q in fixed point, as a circuit would update it, against
 //! Rust's f64 Q: which verdicts and detections move, and how far σ is off.
 //!

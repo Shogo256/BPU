@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 // tsdetect end to end as a circuit: M's lane, Q and the view, joined by
 // the epoch control of spec/bss.md 2.3, with the stream's M in registers.
 //

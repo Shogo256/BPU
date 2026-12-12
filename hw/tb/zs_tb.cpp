@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 // Drives mkZScreen (zscreen end to end) through Verilator from a script on
 // stdin, as `zcircuit --trace` writes it:
 //   i FX X28     one item: its fixed-point image and x at 28 fraction bits

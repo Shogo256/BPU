@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! How often tsdetect alarms on pure Gaussian noise, and which of its
 //! departures from the textbook CUSUM makes that rate what it is.
 //!

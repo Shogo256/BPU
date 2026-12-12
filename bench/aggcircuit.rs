@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! F-3: aggregate's circuit test (hw/bsv/Aggregate.bsv, hw/tb/agg_tb.cpp),
 //! from aggregate itself: its M is whole numbers, and the mean and standard
 //! deviation are computed from M only at the end (`finalize`), outside the

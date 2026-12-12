@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! aggregate: held to a plain per-key reference, independent of lanes and
 //! of E, and strict about its key domain.
 

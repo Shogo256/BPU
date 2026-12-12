@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! tsdetect: the core's guarantees hold for it, and it detects what it is
 //! built to detect (at E = 1, its sequential meaning).
 

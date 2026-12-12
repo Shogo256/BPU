@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 // zscreen's M lane behind 32-bit ports, so that it fits a device's pins:
 // the lane's own ports are 1,352 wires wide (M alone is 1,026 bits). The
 // host writes the view and each item word by word and reads M back word by

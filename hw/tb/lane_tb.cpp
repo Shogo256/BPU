@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 // Drives mkZScreenLane through Verilator, segment by segment, from a text
 // script on stdin, and prints each segment's verdicts, M and clock count:
 //   seg LO HI MEAN INVVAR K N    (fixed-point raw values, decimal)

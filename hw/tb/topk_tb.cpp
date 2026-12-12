@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 // Drives mkTopK (topk end to end) through Verilator from a script on
 // stdin, as `topkcircuit --trace` writes it (`i FX`, one line per item).
 // Puts an item whenever the circuit takes one and takes every verdict as

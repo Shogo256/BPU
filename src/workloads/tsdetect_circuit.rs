@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! tsdetect as its circuit computes it (hw/bsv/TsDetect.bsv): the reference
 //! the circuit is checked against, bit for bit, as a BSS program of its own.
 //!

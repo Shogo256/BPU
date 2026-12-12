@@ -1,5 +1,5 @@
 {
-    /* SPDX-License-Identifier: AGPL-3.0-only */
+    /* SPDX-License-Identifier: LicenseRef-Proprietary */
     /* zscreen contribute, one frame of 64 items: the product of the low limb with itself.
        Whole numbers at 34.0, a narrow cell for a small, fast product
        (spec/open.md OPEN-5). The limbs split FX by truncation toward zero:

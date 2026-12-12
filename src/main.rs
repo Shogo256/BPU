@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! `bpu` — run a BSS workload over a stream, one item per line.
 
 use bpu::banner::{one_line, Style, Theme};

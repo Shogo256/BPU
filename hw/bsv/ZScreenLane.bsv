@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 // zscreen's M lane as a circuit: what RustLanes::segment does in software.
 //
 // The per-item arithmetic comes from ρ (hw/rho/*.rho, one program per

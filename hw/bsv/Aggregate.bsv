@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 // aggregate end to end as a circuit: per key, the count, the exact sum and
 // sum of squares of fx, the minimum and the maximum. What Engine::run does
 // for Aggregate: Q and the view are empty, every verdict is Drop, so the

@@ -1,5 +1,5 @@
 {
-    /* SPDX-License-Identifier: AGPL-3.0-only */
+    /* SPDX-License-Identifier: LicenseRef-Proprietary */
     /* zscreen record, first half, one frame of 64 items: x - mean, clipped
        to ±LIM = ±8·2^k. A 64.28 cell, for x and the mean across |x| < 2^15
        with 28 fraction bits; no product, so it is fast at this width.

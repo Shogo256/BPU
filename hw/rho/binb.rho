@@ -1,5 +1,5 @@
 {
-    /* SPDX-License-Identifier: AGPL-3.0-only */
+    /* SPDX-License-Identifier: LicenseRef-Proprietary */
     /* zscreen record, second half, one frame of 64 items: the histogram bin,
        the highest i with z^2 >= (i/4)^2, as the count of bounds i = 1..31
        that z^2 = DS^2 · INVVAR reaches. DS is (x - mean)·2^-k from the first

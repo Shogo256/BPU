@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 // Drives mkZScreenView through Verilator from a script on stdin, as
 // `qfixed --trace` or `qfixed --view-edges` writes it:
 //   v N S SS MEAN VAR SEEN    M (count, Σ fx, Σ fx²) and Q (raw, decimal)

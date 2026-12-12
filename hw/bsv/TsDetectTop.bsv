@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 // tsdetect end to end behind 32-bit ports, to place it on a device
 // (hw/pnr.sh TS=1): its own ports take over 600 bits. As ZScreenLaneTop: the item's
 // x is staged in two words and put with fx; the final M and Q are read a

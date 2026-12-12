@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 // zscreen's view as a circuit: what `view` computes once an epoch, from the
 // whole stream's M (n, S, SS) and Q, for the lane (ZScreenLane's View).
 //

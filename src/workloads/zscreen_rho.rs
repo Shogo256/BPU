@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! zscreen's M side as a ρ kernel (rho/zscreen.rho): contribute, record and
 //! decide over one segment, read from the frozen view. Built and linked by
 //! build.rs with the `rho` feature; held to `RustLanes` bit for bit by the

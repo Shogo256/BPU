@@ -3,7 +3,7 @@ name = "bpu"
 version = "0.1.0"
 edition = "2021"
 description = "BPU: a Bounded Processing Unit for Bounded-State Streaming (BSS)"
-license = "AGPL-3.0-only"
+license-file = "LICENSE"
 authors = ["Shogo Toda"]
 publish = false
 

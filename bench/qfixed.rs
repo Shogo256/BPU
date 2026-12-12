@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! F-3: zscreen's Q in fixed point, as a circuit would update it, against
 //! Rust's f64 Q: how many items land in another histogram bin.
 //!

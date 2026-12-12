@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 // tsdetect's Q behind 32-bit ports, to place it on a device alone (hw/pnr.sh
 // TSQ=1): its own ports take 383 bits. x is staged in two words and put;
 // Q is read a word at a time. The staging words are this wrapper's own

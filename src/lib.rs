@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! BSS core: the state split S = (M, Q), the update signatures and the epoch
 //! semantics of spec/bss.md 2.3, and the one function (`Engine::step`) that
 //! runs the Q chain and places the epoch boundaries.

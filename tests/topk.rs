@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! topk: held to a plain reference, the core's guarantees, and the
 //! property its module claims: a frozen K-th only adds candidates.
 

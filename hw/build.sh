@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-Proprietary
 # Build zscreen's M lane as a circuit: the ρ programs through rhoc, the
 # Bluespec lane through bsc, into hw/build. Run inside the dev shell
 # (nix develop); rhoc from $RHOC or PATH, as build.rs takes it.

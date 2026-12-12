@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 // aggregate end to end behind 32-bit ports, to place it on a device
 // (hw/pnr.sh AGG=1): its M takes 22,528 bits. An item goes in whole (a key
 // and fx, 39 bits); a row is read out a word at a time.

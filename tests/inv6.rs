@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! INV-6 as a count (spec/bpu.md 3.2, 4): no tier-C operation (division,
 //! square root, exponential, logarithm, ...) on the per-item path.
 //!

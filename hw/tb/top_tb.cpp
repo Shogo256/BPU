@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 // Drives mkZScreenLaneTop (the lane behind 32-bit ports) through Verilator,
 // with the same script and output as lane_tb.cpp, so check_lane.py reads
 // both. Each item takes three writes (two words of x, then fx), so the host

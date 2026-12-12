@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! The CLI banner of spec/bpu.md 9.2: a start and an end frame of the same
 //! shape, Unicode or ASCII by locale, monochrome by default.
 

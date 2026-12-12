@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! aggregate — per-key statistics of a stream, and nothing else (OPEN-1
 //! workload (a), first cut).
 //!

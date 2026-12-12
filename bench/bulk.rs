@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! OPEN-3: what the bulk size changes, workload by workload, and what it
 //! costs or gains.
 //!

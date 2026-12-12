@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! OPEN-7: what the epoch length E does to each workload's verdicts, item
 //! by item, against E = 1 (the sequential meaning), and the largest E that
 //! meets each workload's declared tolerance (spec/open.md, OPEN-7).

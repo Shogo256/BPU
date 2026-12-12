@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 // topk end to end behind 32-bit ports, to place it on a device (hw/pnr.sh
 // TOPK=1): its M alone takes 1,126 bits. fx goes in whole (33 bits); M is
 // read a word at a time.

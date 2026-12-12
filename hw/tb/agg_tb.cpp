@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 // Drives mkAggregate (aggregate end to end) through Verilator from a script
 // on stdin, as `aggcircuit --trace` writes it (`i KEY FX`, one line per
 // item). Puts an item whenever the circuit takes one, waits until it is

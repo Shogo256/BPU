@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 // Drives mkTsQ (tsdetect's Q) through Verilator from a script on stdin, as
 // `tsfixed --trace` writes it:
 //   x X28    put one item, x at 28 fraction bits (decimal)

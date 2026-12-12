@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! The ρ lanes held to the Rust lanes, bit for bit (the M side written
 //! twice; spec/bpu.md 5.3). Built with `--features rho`.
 #![cfg(feature = "rho")]
