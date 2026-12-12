@@ -66,3 +66,7 @@ path = "bench/sigmargin.rs"
 [[example]]
 name = "falsealarm"
 path = "bench/falsealarm.rs"
+
+[[example]]
+name = "noise"
+path = "bench/noise.rs"

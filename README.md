@@ -17,6 +17,32 @@ M = D / N + R      D: total input   N: number of bulks   R: resident state (a co
 
 Memory is D/N for the bulk being read plus R. Grow D and split it into proportionally more bulks, and memory stays at R. Capacity is planned by arithmetic, not by measurement.
 
+## Shown, not just claimed
+
+**Memory does not grow with the input.** Gaussian noise streamed through the CLI, peak resident set of the process ([spec/open.md](spec/open.md) Measurement 23):
+
+| Items | 10,000 | 1 million | 100 million | 1 billion |
+|---|---|---|---|---|
+| zscreen | 2.55 MB | 2.56 MB | 2.56 MB | 2.56 MB |
+| tsdetect | 2.56 MB | 2.56 MB | 2.56 MB | not run |
+| topk | 2.56 MB | 2.56 MB | 2.56 MB | not run |
+| aggregate | 2.62 MB | 2.62 MB | 2.62 MB | not run |
+
+A hundred thousand times the input, one more 4 KB page. The 2.5 MB is the program and its read buffer; the workloads' own state is 107 B to 4 KB. Runs of the same size vary by up to about 100 KB, independent of the item count. One of those runs, as the CLI reports it:
+
+```
+$ cargo run --release --example noise -- 1000000000 | ./target/release/bpu run zscreen --quiet > passed.txt
+bpu: carry=384B epoch=16384 bulk=4096 in=1000000000 pass=63256 peak=2555904B
+```
+
+In the circuits the same holds by construction, and the synthesis report shows it: the flip-flops of the stateful modules equal the declared widths of the state bit for bit (zscreen's lane: 1,332 = M 1,026 + View 218 + control 88), and the items a lane holds at once stayed at 74 whether 1,000 or 1 million items were streamed.
+
+**Software and circuits give the same bits.** Each workload's circuit was run in simulation (Verilator) against its software on several datasets: zscreen on 9 (18.4 million items), tsdetect on 44, topk on 7, aggregate on 10. Each check states what the circuit matched: the Rust workload itself, or a fixed-point model written with the circuit's integer formulas (with how far that model stays from the f64 code). Each was also tested by injecting faults into the circuit, and the record lists the faults that were not caught and why.
+
+**Anyone gets the same numbers.** No Rust dependencies beyond the standard library. Synthesis, place and route and simulation use open tools only (yosys, nextpnr, Verilator, Bluespec), pinned by Nix, so a synthesis report can be reproduced by whoever runs it.
+
+**What was not checked is written down as not checked.** The specification separates what was measured, from what is a conjecture, from what was not verified; a zero in a table says "did not happen within what was measured", with how much was measured.
+
 ## What kind of unit
 
 Not a general-purpose processor and not an accelerator in the GPU sense. A GPU is made to compute fast and grows its resources with the data; a BPU fixes its resources and is made to be **predictable**.
